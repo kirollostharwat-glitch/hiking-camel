@@ -1,0 +1,80 @@
+import { NextResponse, after } from "next/server";
+import { sendWelcomeEmail } from "@/lib/email-templates";
+import {
+  attachLanguageCookie,
+  attachSessionCookie,
+  createSessionToken,
+  hashPassword,
+} from "@/lib/auth";
+import { RATE_LIMITS } from "@/lib/constants";
+import { logActivity } from "@/lib/db";
+import { createUser, getUserByEmail, getSettings, updateUserLanguage } from "@/lib/repo";
+import { syncUserToSheet } from "@/lib/sheets";
+import { ApiError, assertSameOrigin, enforceRateLimit, errorResponse, parseJson } from "@/lib/security";
+import { signupSchema, validate } from "@/lib/validation";
+
+export const runtime = "nodejs";
+
+export async function POST(request: Request) {
+  try {
+    assertSameOrigin(request);
+    enforceRateLimit("signup", request, RATE_LIMITS.signup);
+
+    const body = await parseJson<unknown>(request);
+    const data = validate(signupSchema, body);
+
+    enforceRateLimit("signup-account", request, RATE_LIMITS.signup, data.email);
+
+    const existing = getUserByEmail(data.email);
+    if (existing) throw new ApiError(409, "errors.emailInUse", { fields: { email: "errors.emailInUse" } });
+
+    const passwordHash = await hashPassword(data.password);
+    let user;
+    try {
+      user = createUser({
+        email: data.email,
+        name: data.name,
+        phone: data.phone,
+        passwordHash,
+        language: data.language,
+        provider: "credentials",
+      });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        throw new ApiError(409, "errors.emailInUse", { fields: { email: "errors.emailInUse" } });
+      }
+      throw error;
+    }
+
+    logActivity("user_signup", `New client account: ${user.email}`, { id: user.id, email: user.email });
+    if (data.language !== user.language) updateUserLanguage(user.id, data.language);
+
+    const token = await createSessionToken({
+      ...user,
+      passwordHash,
+      sessionVersion: 1,
+    });
+    const response = NextResponse.json(
+      {
+        ok: true,
+        user: { id: user.id, name: user.name, email: user.email, role: user.role },
+        redirect: "/shop",
+      },
+      { status: 201, headers: { "Cache-Control": "no-store" } },
+    );
+    attachSessionCookie(response, token);
+    attachLanguageCookie(response, data.language);
+
+    after(async () => {
+      const settings = getSettings();
+      await Promise.allSettled([
+        sendWelcomeEmail(user, data.language, settings),
+        syncUserToSheet(user),
+      ]);
+    });
+
+    return response;
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

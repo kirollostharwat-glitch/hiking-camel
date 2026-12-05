@@ -1,0 +1,245 @@
+export type Language = "en" | "ar";
+export type Role = "client" | "admin";
+export type AdminRole = "owner" | "manager" | "orders_only";
+export type PaymentMethod = "cod" | "instapay";
+export type FulfillmentMethod = "delivery" | "pickup";
+export type DiscountType = "none" | "fixed" | "percent";
+export type PreOrderStatus =
+  | "submitted"
+  | "reviewing"
+  | "quoted"
+  | "confirmed"
+  | "fulfilled"
+  | "cancelled";
+export type PaymentStatus =
+  | "cod_unpaid"
+  | "pending_verification"
+  | "verified"
+  | "rejected";
+export type OrderStatus =
+  | "pending_confirmation"
+  | "pending_payment_verification"
+  | "confirmed"
+  | "shipped"
+  | "delivered"
+  | "cancelled";
+
+export type Category =
+  | "packs"
+  | "shelter"
+  | "footwear"
+  | "apparel"
+  | "hydration"
+  | "accessories"
+  | "camp";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  phone: string | null;
+  role: Role;
+  language: Language;
+  provider: "credentials" | "google";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DbUser extends User {
+  passwordHash: string | null;
+  sessionVersion: number;
+}
+
+export interface Product {
+  id: string;
+  slug: string;
+  titleEn: string;
+  titleAr: string;
+  descriptionEn: string;
+  descriptionAr: string;
+  priceCents: number;
+  stock: number;
+  category: Category;
+  imageUrl: string;
+  active: boolean;
+  preorderEnabled: boolean;
+  specWeightEn: string;
+  specWeightAr: string;
+  specCapacityEn: string;
+  specCapacityAr: string;
+  specWaterproofEn: string;
+  specWaterproofAr: string;
+  specMaterialEn: string;
+  specMaterialAr: string;
+  specSizeNotesEn: string;
+  specSizeNotesAr: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShippingZone {
+  id: string;
+  nameEn: string;
+  nameAr: string;
+  feeCents: number;
+  active: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PreOrder {
+  id: string;
+  userId: string;
+  productId: string | null;
+  kind: "product" | "custom";
+  customerName: string;
+  phone: string;
+  email: string;
+  titleEn: string | null;
+  titleAr: string | null;
+  details: string;
+  budgetCents: number | null;
+  status: PreOrderStatus;
+  adminNote: string | null;
+  language: Language;
+  createdAt: string;
+  updatedAt: string;
+  userEmail?: string;
+}
+
+export interface OrderItem {
+  id: string;
+  orderId: string;
+  productId: string;
+  titleEn: string;
+  titleAr: string;
+  imageUrl: string;
+  unitPriceCents: number;
+  quantity: number;
+  lineTotalCents: number;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  userId: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  notes: string | null;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  status: OrderStatus;
+  fulfillmentMethod: FulfillmentMethod;
+  shippingZoneId: string | null;
+  shippingZoneNameEn: string | null;
+  shippingZoneNameAr: string | null;
+  shippingFeeCents: number;
+  discountType: DiscountType;
+  discountValue: number;
+  discountCents: number;
+  discountReason: string | null;
+  subtotalCents: number;
+  totalCents: number;
+  language: Language;
+  transactionRef: string | null;
+  receiptPath: string | null;
+  receiptMime: string | null;
+  receiptSize: number | null;
+  adminNote: string | null;
+  stockRestored: boolean;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: OrderItem[];
+  userEmail?: string;
+}
+
+export interface OrderListItem extends Omit<Order, "items"> {
+  itemCount: number;
+  itemsPreview: string;
+}
+
+export interface StoreSettings {
+  instapayIpa: string;
+  instapayPhone: string;
+  supportEmail: string;
+  instagramUrl: string;
+  shippingFeeCents: number;
+  lowStockThreshold: number;
+  pickupEnabled: boolean;
+  pickupLocationEn: string;
+  pickupLocationAr: string;
+  pickupHoursEn: string;
+  pickupHoursAr: string;
+  whatsappNumber: string;
+}
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  language: Language;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  sessionVersion: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BackupSnapshot {
+  id: string;
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  productsCount: number;
+  ordersCount: number;
+  usersCount: number;
+  integrityCheck: string;
+  verified: boolean;
+  createdAt: string;
+}
+
+export interface StoreControl {
+  key: string;
+  value: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  actorId: string | null;
+  actorEmail: string | null;
+  actorRole: string | null;
+  action: string;
+  detail: string;
+  ipAddress: string | null;
+  createdAt: string;
+}
+
+export interface ApiErrorPayload {
+  error: string;
+  code?: string;
+  fields?: Record<string, string>;
+}
+
+export interface CartSnapshotItem {
+  productId: string;
+  titleEn: string;
+  titleAr: string;
+  priceCents: number;
+  imageUrl: string;
+  stock: number;
+  quantity: number;
+}

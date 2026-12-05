@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" role="img">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#F7F4EC"/>
+      <stop offset="0.55" stop-color="#F2EDE1"/>
+      <stop offset="1" stop-color="#EFE9DB"/>
+    </linearGradient>
+    <linearGradient id="dune2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3A462B" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#8D673A" stop-opacity="0.22"/>
+    </linearGradient>
+    <clipPath id="frame2"><rect width="800" height="1000" rx="0"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame2)">
+    <rect width="800" height="1000" fill="url(#bg2)"/>
+    <circle cx="610" cy="276" r="170" fill="#3A462B" opacity="0.14"/>
+    <circle cx="610" cy="276" r="94" fill="#C29B6B" opacity="0.28"/>
+    <g fill="none" stroke="#3A462B" stroke-opacity="0.07" stroke-width="1.6">
+      <path d="M-40 380c150-60 260 40 420 0s300-100 470-20"/>
+      <path d="M-40 420c150-60 260 40 420 0s300-100 470-20"/>
+      <path d="M-40 460c150-60 260 40 420 0s300-100 470-20"/>
+      <path d="M-40 500c150-60 260 40 420 0s300-100 470-20"/>
+      <path d="M-40 540c150-60 260 40 420 0s300-100 470-20"/>
+    </g>
+    <g fill="none" stroke="#8D673A" stroke-opacity="0.24" stroke-width="2.5">
+      <path d="M40 870 250 640l150 130 170-210 210 300"/>
+      <path d="m177 712 73-72 73 72M520 640l50-70 50 70"/>
+    </g>
+    <path d="M0 845c160-70 270 40 430 0s280-90 410-10v200H0Z" fill="url(#dune2)"/>
+    <path d="M0 910c190-70 330 50 510 0s220-40 320 10v120H0Z" fill="#3A462B" opacity="0.08"/>
+
+    <g transform="translate(80 120)">
+      <circle cx="270" cy="310" r="236" fill="#F7F4EC" opacity="0.9"/>
+      <circle cx="270" cy="310" r="235" fill="none" stroke="#3A462B" stroke-opacity="0.2" stroke-width="1.5" stroke-dasharray="2 10" stroke-linecap="round"/>
+      <circle cx="270" cy="310" r="208" fill="none" stroke="#3A462B" stroke-opacity="0.35" stroke-width="1.5"/>
+      <g transform="translate(110 170) scale(13.3)" fill="none" stroke="#3A462B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 20.5 14 3l10.5 17.5Z"/><path d="M9 20.5 14 12l5 8.5M2 20.5h20"/>
+      </g>
+      <g transform="translate(355 110)" fill="none" stroke="#3A462B" stroke-width="2.5" stroke-linecap="round">
+        <path d="M0 18v22M9 7v44M18 18v22"/>
+      </g>
+    </g>
+
+    
+  <g transform="translate(48 58)" fill="#3A462B">
+    <circle cx="30" cy="30" r="28" fill="none" stroke="#3A462B" stroke-width="2"/>
+    <path transform="translate(8 11) scale(0.043) translate(-20 -30)" d="M420.8 26.91c-11.4.76-23.7 4.65-33.6 10.29c-5.3-4.86-13.5-10.52-19.3-6.11c-12.5 9.46-2.4 20.76 6.8 27.94c5.5 35.86 20.7 93.17-9.8 105.97C317 183.1 308.4 36.14 241 37.94c-40.4 1.08-22.6 59.65-62.6 61.65c-29.5 1.51-27.3-54.51-51.9-55.36c-25.9-.9-44.62 18.9-57.71 86.97c-25.63-.1-35.73 20.1-47.42 59.2c-11.686 39-3 115.6 1.2 162.4l7.87-76.3c2.43 12 6.19 24.1 11.91 36.7c3.91 18.7 5.44 37.4 5.81 56c-8.2 10.2-8.8 26.2-.42 35.5c-.92 26.8-2.67 53.5-1.68 80.3c34.48.5 66.04-1 99.54 0c1.8-11.9-14.9-20.4-34.3-30.3c.3-13.7.2-30.5 0-47.5c8.8-10.2 9-28.1-.2-36.8c.1-21.3.8-38.6 3.3-43.9c8-17.1 20.6-31.9 29.1-47.2c28.7 5.3 59.7 2.9 91.9-4.7l.7 85.5c-7.7 11.3-8 27.7.3 37.8c4.7 29 .6 58.1.8 87.1h58c2.3-15-22.5-23.1-34.6-30.1c0-22.1-3.9-38.8-.4-60.3c5-9.9 5.3-21.5.4-30.8c.9-33 3.3-66 10.7-99c1.6-.6 7.9-3.7 9.3-5.3l10.9 98.4c-5.6 11.9-4.4 27.3 4 36.7c6.6 30.1 4.5 59.5 7.9 89.6l61.2.8c.3-12.3-29.1-20-40.3-25.5c-6.4-21.4-5.7-43.1-6.7-64.9c8-12.1 7.6-28.9-1.1-39.5c.5-38.3 5.5-76.8 18.4-114.6c106.6-5.9 96.2-72 99.3-133.2c1.4-27.24 55.5 1.7 60-11.61c2.4-6.92 3.6-13.89 0-21.84c-8.6-19.29-23.9-20.32-36.7-20.63c-12.3-7.36-22.6-25.96-35.5-26.31z"/>
+  </g>
+
+    <text x="122" y="104" font-family="Outfit, Inter, Arial, sans-serif" font-size="17" letter-spacing="5" font-weight="700" fill="#3A462B">HIKING CAMEL</text>
+    <text x="400" y="806" text-anchor="middle" font-family="Outfit, Inter, Arial, sans-serif" font-size="15" letter-spacing="5" fill="#8D673A">SHELTER</text>
+    <text x="400" y="930" text-anchor="middle" font-family="Outfit, Inter, Arial, sans-serif" font-size="12" letter-spacing="4" fill="#3A462B" opacity="0.55">GEAR FOR EVERY ADVENTURE</text>
+  </g>
+</svg>

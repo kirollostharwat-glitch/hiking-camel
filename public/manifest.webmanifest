@@ -1,0 +1,30 @@
+{
+  "name": "Hiking Camel — Gear for Every Adventure",
+  "short_name": "Hiking Camel",
+  "description": "Trail-tested hiking gear delivered across Cairo and Giza. Cash on delivery or InstaPay.",
+  "start_url": "/shop",
+  "display": "standalone",
+  "background_color": "#F7F4EC",
+  "theme_color": "#3A462B",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/brand/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

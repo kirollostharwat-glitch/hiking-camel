@@ -1,0 +1,50 @@
+import { NextResponse } from "next/server";
+import { requireApiAdmin } from "@/lib/auth";
+import { RATE_LIMITS } from "@/lib/constants";
+import { logActivity } from "@/lib/db";
+import { getSettings, saveSetting } from "@/lib/repo";
+import {
+  assertSameOrigin,
+  enforceRateLimit,
+  errorResponse,
+  parseJson,
+} from "@/lib/security";
+import { settingsSchema, validate } from "@/lib/validation";
+
+export const runtime = "nodejs";
+
+export async function PATCH(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const admin = await requireApiAdmin();
+    enforceRateLimit("admin-settings", request, RATE_LIMITS.adminMutation, admin.id);
+
+    const body = await parseJson<unknown>(request);
+    const data = validate(settingsSchema, body);
+
+    saveSetting("instapay_ipa", data.instapayIpa);
+    saveSetting("instapay_phone", data.instapayPhone);
+    saveSetting("support_email", data.supportEmail);
+    saveSetting("instagram_url", data.instagramUrl.replace(/\/$/, ""));
+    saveSetting("shipping_fee_cents", String(Math.round(data.shippingFee * 100)));
+    saveSetting("low_stock_threshold", String(data.lowStockThreshold));
+    saveSetting("pickup_enabled", data.pickupEnabled ? "1" : "0");
+    saveSetting("pickup_location_en", data.pickupLocationEn);
+    saveSetting("pickup_location_ar", data.pickupLocationAr);
+    saveSetting("pickup_hours_en", data.pickupHoursEn);
+    saveSetting("pickup_hours_ar", data.pickupHoursAr);
+    saveSetting("whatsapp_number", data.whatsappNumber);
+
+    logActivity("settings_updated", "Payment and store settings updated", {
+      id: admin.id,
+      email: admin.email,
+    });
+
+    return NextResponse.json(
+      { ok: true, settings: getSettings() },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

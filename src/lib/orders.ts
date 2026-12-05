@@ -1,0 +1,631 @@
+import { getDb, logActivity, runInTransaction } from "./db";
+import { ApiError } from "./security";
+import {
+  getOrderById,
+  getProduct,
+  getSettings,
+  getShippingZone,
+  type DashboardStats,
+} from "./repo";
+import type {
+  DiscountType,
+  Order,
+  OrderItem,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  SessionUser,
+} from "./types";
+import type { OrderEditFields, OrderFields } from "./validation";
+
+type ReceiptInput = {
+  path: string;
+  mime: string;
+  size: number;
+} | null;
+
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateOrderNumber(): string {
+  const date = new Date();
+  const yyyy = date.getUTCFullYear();
+  const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(date.getUTCDate()).padStart(2, "0");
+  let suffix = "";
+  for (let i = 0; i < 5; i += 1) {
+    suffix += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  }
+  return `HC-${yyyy}${mm}${dd}-${suffix}`;
+}
+
+function uniqueOrderNumber(): string {
+  const db = getDb();
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = generateOrderNumber();
+    const exists = db.prepare("SELECT 1 FROM orders WHERE order_number = ?").get(candidate);
+    if (!exists) return candidate;
+  }
+  throw new ApiError(500, "errors.generic");
+}
+
+export async function createOrder(input: {
+  user: SessionUser;
+  fields: OrderFields;
+  receipt: ReceiptInput;
+}): Promise<Order> {
+  const { user, fields, receipt } = input;
+  const settings = getSettings();
+
+  if (fields.paymentMethod === "instapay" && !receipt) {
+    throw new ApiError(400, "errors.receiptRequired", {
+      fields: { receipt: "validation.receiptRequired" },
+    });
+  }
+  if (fields.paymentMethod === "cod" && receipt) {
+    throw new ApiError(400, "errors.invalidRequest");
+  }
+
+  const merged = new Map<string, number>();
+  for (const item of fields.items) {
+    const next = (merged.get(item.productId) ?? 0) + item.quantity;
+    if (next > 10) {
+      throw new ApiError(400, "errors.invalidRequest", {
+        fields: { items: "validation.quantity" },
+      });
+    }
+    merged.set(item.productId, next);
+  }
+
+  const resolved = Array.from(merged.entries()).map(([productId, quantity]) => {
+    const product = getProduct(productId);
+    if (!product || !product.active) {
+      throw new ApiError(409, "errors.productUnavailable");
+    }
+    if (product.stock < quantity) {
+      throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
+    }
+    return { product, quantity };
+  });
+
+  const subtotalCents = resolved.reduce(
+    (sum, line) => sum + line.product.priceCents * line.quantity,
+    0,
+  );
+
+  const fulfillmentMethod = fields.fulfillmentMethod;
+  let shippingFee = 0;
+  let shippingZoneId: string | null = null;
+  let shippingZoneNameEn: string | null = null;
+  let shippingZoneNameAr: string | null = null;
+
+  if (fulfillmentMethod === "pickup") {
+    if (!settings.pickupEnabled) {
+      throw new ApiError(409, "errors.pickupUnavailable", {
+        fields: { fulfillmentMethod: "errors.pickupUnavailable" },
+      });
+    }
+  } else if (fields.shippingZoneId) {
+    const zone = getShippingZone(fields.shippingZoneId);
+    if (!zone || !zone.active) {
+      throw new ApiError(409, "errors.zoneUnavailable", {
+        fields: { shippingZoneId: "errors.zoneUnavailable" },
+      });
+    }
+    shippingZoneId = zone.id;
+    shippingZoneNameEn = zone.nameEn;
+    shippingZoneNameAr = zone.nameAr;
+    shippingFee = Math.max(0, zone.feeCents);
+  } else {
+    shippingFee = Math.max(0, settings.shippingFeeCents);
+  }
+
+  const pickupLocation =
+    fields.language === "ar" ? settings.pickupLocationAr : settings.pickupLocationEn;
+  const address =
+    fulfillmentMethod === "pickup" ? fields.address.trim() || pickupLocation : fields.address;
+  const totalCents = subtotalCents + shippingFee;
+  const paymentStatus: PaymentStatus =
+    fields.paymentMethod === "instapay" ? "pending_verification" : "cod_unpaid";
+  const status: OrderStatus =
+    fields.paymentMethod === "instapay" ? "pending_payment_verification" : "pending_confirmation";
+  const now = new Date().toISOString();
+  const orderId = crypto.randomUUID();
+  const orderNumber = uniqueOrderNumber();
+
+  const createdItems: OrderItem[] = runInTransaction(() => {
+    const db = getDb();
+
+    db.prepare(`
+      INSERT INTO orders (
+        id, order_number, user_id, customer_name, phone, address, notes,
+        payment_method, payment_status, status, fulfillment_method,
+        shipping_zone_id, shipping_zone_name_en, shipping_zone_name_ar, shipping_fee_cents,
+        discount_type, discount_value, discount_cents, discount_reason,
+        subtotal_cents, total_cents,
+        language, transaction_ref, receipt_path, receipt_mime, receipt_size,
+        admin_note, stock_restored, verified_by, verified_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, 0, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL, ?, ?)
+    `).run(
+      orderId,
+      orderNumber,
+      user.id,
+      fields.customerName,
+      fields.phone,
+      address,
+      fields.notes,
+      fields.paymentMethod,
+      paymentStatus,
+      status,
+      fulfillmentMethod,
+      shippingZoneId,
+      shippingZoneNameEn,
+      shippingZoneNameAr,
+      shippingFee,
+      subtotalCents,
+      totalCents,
+      fields.language,
+      fields.transactionRef,
+      receipt?.path ?? null,
+      receipt?.mime ?? null,
+      receipt?.size ?? null,
+      now,
+      now,
+    );
+
+    const items: OrderItem[] = [];
+    for (const { product, quantity } of resolved) {
+      const stockUpdate = db
+        .prepare("UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?")
+        .run(quantity, now, product.id, quantity);
+      if (stockUpdate.changes !== 1) {
+        throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
+      }
+
+      const itemId = crypto.randomUUID();
+      const lineTotal = product.priceCents * quantity;
+      db.prepare(`
+        INSERT INTO order_items (
+          id, order_id, product_id, title_en, title_ar, image_url,
+          unit_price_cents, quantity, line_total_cents
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        itemId,
+        orderId,
+        product.id,
+        product.titleEn,
+        product.titleAr,
+        product.imageUrl,
+        product.priceCents,
+        quantity,
+        lineTotal,
+      );
+      items.push({
+        id: itemId,
+        orderId,
+        productId: product.id,
+        titleEn: product.titleEn,
+        titleAr: product.titleAr,
+        imageUrl: product.imageUrl,
+        unitPriceCents: product.priceCents,
+        quantity,
+        lineTotalCents: lineTotal,
+      });
+    }
+    return items;
+  });
+
+  logActivity(
+    "order_created",
+    `Order ${orderNumber} placed — ${fields.paymentMethod} — ${totalCents / 100} EGP`,
+    { id: user.id, email: user.email },
+  );
+
+  const order = getOrderById(orderId);
+  if (!order) throw new ApiError(500, "errors.generic");
+  order.userEmail = user.email;
+  order.items = createdItems;
+  return order;
+}
+
+function restoreStock(orderId: string): void {
+  const db = getDb();
+  const order = db.prepare("SELECT stock_restored FROM orders WHERE id = ?").get(orderId) as
+    | { stock_restored: number }
+    | undefined;
+  if (!order || order.stock_restored === 1) return;
+
+  const items = db
+    .prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?")
+    .all(orderId) as { product_id: string; quantity: number }[];
+  const now = new Date().toISOString();
+  for (const item of items) {
+    db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
+      item.quantity,
+      now,
+      item.product_id,
+    );
+  }
+  db.prepare("UPDATE orders SET stock_restored = 1, updated_at = ? WHERE id = ?").run(now, orderId);
+}
+
+export function verifyInstaPay(
+  orderId: string,
+  admin: SessionUser,
+  note: string,
+): { order: Order; changed: boolean; previousPaymentStatus: PaymentStatus } {
+  const existing = getOrderById(orderId);
+  if (!existing) throw new ApiError(404, "errors.notFound");
+  if (existing.paymentMethod !== "instapay") {
+    throw new ApiError(409, "errors.invalidRequest");
+  }
+
+  const changed = existing.paymentStatus !== "verified";
+  const now = new Date().toISOString();
+  const nextStatus: OrderStatus =
+    existing.status === "pending_payment_verification" ||
+    existing.status === "pending_confirmation"
+      ? "confirmed"
+      : existing.status;
+
+  runInTransaction(() => {
+    getDb()
+      .prepare(`
+        UPDATE orders SET payment_status = 'verified', status = ?, admin_note = ?, verified_by = ?,
+          verified_at = ?, updated_at = ? WHERE id = ?
+      `)
+      .run(nextStatus, note || existing.adminNote, admin.id, now, now, orderId);
+  });
+
+  logActivity("payment_verified", `Payment verified for order ${existing.orderNumber}`, {
+    id: admin.id,
+    email: admin.email,
+  });
+  const order = getOrderById(orderId);
+  if (!order) throw new ApiError(500, "errors.generic");
+  return { order, changed, previousPaymentStatus: existing.paymentStatus };
+}
+
+export function rejectInstaPay(
+  orderId: string,
+  admin: SessionUser,
+  note: string,
+): { order: Order; changed: boolean; previousPaymentStatus: PaymentStatus } {
+  const existing = getOrderById(orderId);
+  if (!existing) throw new ApiError(404, "errors.notFound");
+  if (existing.paymentMethod !== "instapay") {
+    throw new ApiError(409, "errors.invalidRequest");
+  }
+
+  const changed = existing.paymentStatus !== "rejected";
+  const now = new Date().toISOString();
+
+  runInTransaction(() => {
+    restoreStock(orderId);
+    getDb()
+      .prepare(`
+        UPDATE orders SET payment_status = 'rejected', status = 'cancelled', admin_note = ?,
+          updated_at = ? WHERE id = ?
+      `)
+      .run(note || existing.adminNote, now, orderId);
+  });
+
+  logActivity("payment_rejected", `Payment rejected for order ${existing.orderNumber}`, {
+    id: admin.id,
+    email: admin.email,
+  });
+  const order = getOrderById(orderId);
+  if (!order) throw new ApiError(500, "errors.generic");
+  return { order, changed, previousPaymentStatus: existing.paymentStatus };
+}
+
+export function updateOrderStatus(
+  orderId: string,
+  admin: SessionUser,
+  nextStatus: OrderStatus,
+): { order: Order; previousStatus: OrderStatus; changed: boolean } {
+  const existing = getOrderById(orderId);
+  if (!existing) throw new ApiError(404, "errors.notFound");
+  if (existing.status === nextStatus) {
+    return { order: existing, previousStatus: existing.status, changed: false };
+  }
+  if (existing.status === "cancelled" && nextStatus !== "cancelled") {
+    throw new ApiError(409, "errors.invalidStatus", { fields: { status: "errors.invalidStatus" } });
+  }
+
+  const now = new Date().toISOString();
+  runInTransaction(() => {
+    if (nextStatus === "cancelled") {
+      restoreStock(orderId);
+    }
+    getDb()
+      .prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?")
+      .run(nextStatus, now, orderId);
+  });
+
+  logActivity(
+    "order_status_changed",
+    `Order ${existing.orderNumber}: ${existing.status} → ${nextStatus}`,
+    { id: admin.id, email: admin.email },
+  );
+  const order = getOrderById(orderId);
+  if (!order) throw new ApiError(500, "errors.generic");
+  return { order, previousStatus: existing.status, changed: true };
+}
+
+export function discountFor(
+  subtotalCents: number,
+  type: DiscountType,
+  value: number,
+): number {
+  if (type === "none") return 0;
+  const safeValue = Math.max(0, value);
+  const raw =
+    type === "fixed"
+      ? Math.round(safeValue)
+      : Math.round((subtotalCents * Math.min(safeValue, 100)) / 100);
+  return Math.min(Math.max(raw, 0), subtotalCents);
+}
+
+export function editOrder(
+  orderId: string,
+  admin: SessionUser,
+  fields: OrderEditFields,
+): { order: Order; previousStatus: OrderStatus; changed: boolean } {
+  const existing = getOrderById(orderId);
+  if (!existing) throw new ApiError(404, "errors.notFound");
+  if (existing.status === "cancelled") {
+    throw new ApiError(409, "errors.invalidStatus", {
+      fields: { status: "errors.invalidStatus" },
+    });
+  }
+
+  const merged = new Map<string, number>();
+  for (const item of fields.items) {
+    const next = (merged.get(item.productId) ?? 0) + item.quantity;
+    if (next > 10) {
+      throw new ApiError(400, "errors.invalidRequest", {
+        fields: { items: "validation.quantity" },
+      });
+    }
+    merged.set(item.productId, next);
+  }
+  if (merged.size === 0) {
+    throw new ApiError(400, "errors.invalidRequest", {
+      fields: { items: "validation.itemsEmpty" },
+    });
+  }
+
+  const previousByProduct = new Map(existing.items.map((item) => [item.productId, item]));
+  const resolved = Array.from(merged.entries()).map(([productId, quantity]) => {
+    const product = getProduct(productId);
+    if (!product) {
+      throw new ApiError(409, "errors.productUnavailable", {
+        fields: { items: "errors.productUnavailable" },
+      });
+    }
+    const snapshot = previousByProduct.get(productId);
+    return {
+      product,
+      quantity,
+      unitPriceCents: snapshot?.unitPriceCents ?? product.priceCents,
+    };
+  });
+
+  const subtotalCents = resolved.reduce(
+    (sum, line) => sum + line.unitPriceCents * line.quantity,
+    0,
+  );
+  const discountCents = discountFor(
+    subtotalCents,
+    fields.discountType as DiscountType,
+    fields.discountValue,
+  );
+  const settings = getSettings();
+
+  let shippingFee = 0;
+  let shippingZoneId: string | null = null;
+  let shippingZoneNameEn: string | null = null;
+  let shippingZoneNameAr: string | null = null;
+
+  if (fields.fulfillmentMethod === "pickup") {
+    if (!settings.pickupEnabled) {
+      throw new ApiError(409, "errors.pickupUnavailable", {
+        fields: { fulfillmentMethod: "errors.pickupUnavailable" },
+      });
+    }
+  } else if (fields.shippingZoneId) {
+    const zone = getShippingZone(fields.shippingZoneId);
+    if (!zone || !zone.active) {
+      throw new ApiError(409, "errors.zoneUnavailable", {
+        fields: { shippingZoneId: "errors.zoneUnavailable" },
+      });
+    }
+    shippingZoneId = zone.id;
+    shippingZoneNameEn = zone.nameEn;
+    shippingZoneNameAr = zone.nameAr;
+    shippingFee = Math.max(0, zone.feeCents);
+  } else {
+    shippingFee = Math.max(0, settings.shippingFeeCents);
+  }
+
+  const nextStatus = fields.status as OrderStatus;
+  const nextPaymentStatus = fields.paymentStatus as PaymentStatus;
+  const pickupLocation =
+    existing.language === "ar" ? settings.pickupLocationAr : settings.pickupLocationEn;
+  const address =
+    fields.fulfillmentMethod === "pickup"
+      ? fields.address.trim() || pickupLocation
+      : fields.address;
+  const totalCents = Math.max(0, subtotalCents + shippingFee - discountCents);
+  const now = new Date().toISOString();
+  const previousQuantities = new Map(
+    existing.items.map((item) => [item.productId, item.quantity]),
+  );
+  const productIds = new Set<string>([
+    ...previousQuantities.keys(),
+    ...merged.keys(),
+  ]);
+
+  runInTransaction(() => {
+    const db = getDb();
+
+    for (const productId of productIds) {
+      const before = previousQuantities.get(productId) ?? 0;
+      const after = merged.get(productId) ?? 0;
+      const delta = after - before;
+      if (delta > 0) {
+        const update = db
+          .prepare("UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?")
+          .run(delta, now, productId, delta);
+        if (update.changes !== 1) {
+          throw new ApiError(409, "errors.stock", {
+            fields: { items: "validation.stock" },
+          });
+        }
+      } else if (delta < 0) {
+        db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
+          -delta,
+          now,
+          productId,
+        );
+      }
+    }
+
+    if (nextStatus === "cancelled") {
+      for (const [productId, quantity] of merged.entries()) {
+        db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
+          quantity,
+          now,
+          productId,
+        );
+      }
+    }
+
+    db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
+    const insertItem = db.prepare(`
+      INSERT INTO order_items (
+        id, order_id, product_id, title_en, title_ar, image_url,
+        unit_price_cents, quantity, line_total_cents
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const line of resolved) {
+      insertItem.run(
+        crypto.randomUUID(),
+        orderId,
+        line.product.id,
+        line.product.titleEn,
+        line.product.titleAr,
+        line.product.imageUrl,
+        line.unitPriceCents,
+        line.quantity,
+        line.unitPriceCents * line.quantity,
+      );
+    }
+
+    const verifiedBy =
+      nextPaymentStatus === "verified" ? existing.verifiedBy ?? admin.id : null;
+    const verifiedAt =
+      nextPaymentStatus === "verified" ? existing.verifiedAt ?? now : null;
+
+    db.prepare(`
+      UPDATE orders SET
+        customer_name = ?, phone = ?, address = ?, notes = ?,
+        payment_method = ?, payment_status = ?, status = ?,
+        fulfillment_method = ?, shipping_zone_id = ?, shipping_zone_name_en = ?,
+        shipping_zone_name_ar = ?, shipping_fee_cents = ?,
+        discount_type = ?, discount_value = ?, discount_cents = ?, discount_reason = ?,
+        subtotal_cents = ?, total_cents = ?, admin_note = ?, stock_restored = ?,
+        verified_by = ?, verified_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      fields.customerName,
+      fields.phone,
+      address,
+      fields.notes,
+      fields.paymentMethod,
+      nextPaymentStatus,
+      nextStatus,
+      fields.fulfillmentMethod,
+      shippingZoneId,
+      shippingZoneNameEn,
+      shippingZoneNameAr,
+      shippingFee,
+      fields.discountType,
+      Math.round(fields.discountValue),
+      discountCents,
+      fields.discountReason,
+      subtotalCents,
+      totalCents,
+      fields.adminNote,
+      nextStatus === "cancelled" ? 1 : 0,
+      verifiedBy,
+      verifiedAt,
+      now,
+      orderId,
+    );
+  });
+
+  logActivity(
+    "order_edited",
+    `Order ${existing.orderNumber} edited — total ${totalCents / 100} EGP`,
+    { id: admin.id, email: admin.email },
+  );
+
+  const order = getOrderById(orderId);
+  if (!order) throw new ApiError(500, "errors.generic");
+  return { order, previousStatus: existing.status, changed: true };
+}
+
+export function orderStatusTone(status: OrderStatus): string {
+  switch (status) {
+    case "confirmed":
+      return "olive";
+    case "shipped":
+      return "amber";
+    case "delivered":
+      return "green";
+    case "cancelled":
+      return "red";
+    case "pending_payment_verification":
+    case "pending_confirmation":
+    default:
+      return "sand";
+  }
+}
+
+export function deleteOrder(orderId: string, admin: SessionUser): void {
+  const existing = getOrderById(orderId);
+  if (!existing) throw new ApiError(404, "errors.notFound");
+
+  const now = new Date().toISOString();
+  const db = getDb();
+
+  runInTransaction(() => {
+    // Restore stock if order is not cancelled
+    if (existing.status !== "cancelled") {
+      const items = db
+        .prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?")
+        .all(orderId) as { product_id: string; quantity: number }[];
+      for (const item of items) {
+        db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
+          item.quantity,
+          now,
+          item.product_id,
+        );
+      }
+    }
+
+    // Delete order items
+    db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
+
+    // Delete order
+    db.prepare("DELETE FROM orders WHERE id = ?").run(orderId);
+  });
+
+  logActivity("order_deleted", `Order ${existing.orderNumber} deleted`, {
+    id: admin.id,
+    email: admin.email,
+  });
+}
+
+export type { DashboardStats, PaymentMethod };
