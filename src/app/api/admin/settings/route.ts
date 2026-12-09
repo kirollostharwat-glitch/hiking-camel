@@ -34,6 +34,11 @@ export async function PATCH(request: Request) {
     saveSetting("pickup_hours_en", data.pickupHoursEn);
     saveSetting("pickup_hours_ar", data.pickupHoursAr);
     saveSetting("whatsapp_number", data.whatsappNumber);
+    saveSetting("announcement_enabled", data.announcementEnabled ? "1" : "0");
+    saveSetting("announcement_text_en", data.announcementTextEn ?? "");
+    saveSetting("announcement_text_ar", data.announcementTextAr ?? "");
+    saveSetting("announcement_link", data.announcementLink ?? "");
+    saveSetting("promo_code_enabled", data.promoCodeEnabled ? "1" : "0");
 
     logActivity("settings_updated", "Payment and store settings updated", {
       id: admin.id,

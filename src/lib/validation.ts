@@ -178,7 +178,10 @@ export const productSchema = z
     descriptionEn: optionalString(3000),
     descriptionAr: optionalString(3000),
     price: z.coerce.number().min(0, { message: errorMessages.price }).max(1_000_000, { message: errorMessages.price }),
+    originalPrice: z.coerce.number().min(0).max(1_000_000).optional().nullable(),
+    discountPrice: z.coerce.number().min(0).max(1_000_000).optional().nullable(),
     stock: z.coerce.number().int({ message: errorMessages.stock }).min(0, { message: errorMessages.stock }).max(100_000, { message: errorMessages.stock }),
+    lowStockThreshold: z.coerce.number().int().min(0).max(1000).optional().nullable(),
     category: z.enum(CATEGORY_VALUES as [string, ...string[]], { message: errorMessages.required }),
     imageUrl: imageUrlSchema,
     active: z.boolean().default(true),
@@ -225,6 +228,40 @@ export const settingsSchema = z.object({
     }
     return "";
   }),
+  announcementEnabled: z.boolean().default(false),
+  announcementTextEn: z.string().max(300).optional().default(""),
+  announcementTextAr: z.string().max(300).optional().default(""),
+  announcementLink: z.string().max(300).optional().default(""),
+  promoCodeEnabled: z.boolean().default(false),
+});
+
+export const categorySchema = z.object({
+  slug: z
+    .string()
+    .min(2, { message: errorMessages.required })
+    .max(80, { message: errorMessages.tooLong })
+    .regex(/^[a-z0-9-]+$/, { message: "validation.invalid" })
+    .transform((value) => value.toLowerCase()),
+  nameEn: requiredString(120, 2),
+  nameAr: requiredString(120, 2),
+  descriptionEn: optionalString(1000),
+  descriptionAr: optionalString(1000),
+  sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
+  active: z.boolean().default(true),
+});
+
+export const promoCodeSchema = z.object({
+  code: z
+    .string()
+    .min(2, { message: errorMessages.required })
+    .max(30, { message: errorMessages.tooLong })
+    .regex(/^[A-Z0-9_-]+$/, { message: "validation.invalid" })
+    .transform((value) => value.toUpperCase()),
+  discountType: z.enum(["percentage", "fixed"], { message: errorMessages.required }),
+  discountValue: z.coerce.number().int().min(1, { message: errorMessages.required }).max(1_000_000),
+  isActive: z.boolean().default(true),
+  expiresAt: z.string().datetime({ offset: true }).optional().nullable(),
+  maxUses: z.coerce.number().int().min(1).max(1_000_000).optional().nullable(),
 });
 
 export const shippingZoneSchema = z.object({
@@ -280,6 +317,8 @@ const adminOrderEditBaseSchema = z.object({
   discountType: z.enum(["none", "fixed", "percent"]).default("none"),
   discountValue: z.coerce.number().min(0, { message: errorMessages.price }).max(1_000_000, { message: errorMessages.price }).default(0),
   discountReason: optionalString(300).transform((value) => (value.length ? value : null)),
+  adminDiscountType: z.enum(["fixed", "percent"]).optional().nullable(),
+  adminDiscountValue: z.coerce.number().min(0, { message: errorMessages.price }).max(1_000_000, { message: errorMessages.price }).optional().nullable(),
 });
 
 export type OrderEditFields = z.infer<typeof adminOrderEditBaseSchema>;

@@ -14,10 +14,12 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Megaphone,
   RefreshCw,
   Save,
   ShieldCheck,
   Sparkles,
+  Tag,
   ToggleLeft,
   ToggleRight,
   Wrench,
@@ -67,6 +69,11 @@ export function SettingsForm({
     pickupHoursEn: settings.pickupHoursEn,
     pickupHoursAr: settings.pickupHoursAr,
     whatsappNumber: settings.whatsappNumber,
+    announcementEnabled: settings.announcementEnabled,
+    announcementTextEn: settings.announcementTextEn,
+    announcementTextAr: settings.announcementTextAr,
+    announcementLink: settings.announcementLink,
+    promoCodeEnabled: settings.promoCodeEnabled,
   });
   const [controlForm, setControlForm] = useState<{
     maintenance_mode: boolean;
@@ -161,6 +168,10 @@ export function SettingsForm({
     if (form.pickupHoursAr.trim().length < 3) next.pickupHoursAr = "validation.required";
     const wa = form.whatsappNumber.replace(/[\s\-().+]/g, "");
     if (wa && !/^(?:(?:\+|00)?20|0)?1[0125]\d{8}$/.test(wa)) next.whatsappNumber = "validation.phone";
+    if (form.announcementEnabled) {
+      if (!form.announcementTextEn.trim() && !form.announcementTextAr.trim()) next.announcementTextEn = "validation.required";
+      if (form.announcementLink.trim() && !/^https?:\/\//i.test(form.announcementLink.trim())) next.announcementLink = "validation.invalid";
+    }
 
     setErrors(next);
     setBanner(null);
@@ -188,6 +199,11 @@ export function SettingsForm({
             pickupHoursEn: form.pickupHoursEn.trim(),
             pickupHoursAr: form.pickupHoursAr.trim(),
             whatsappNumber: form.whatsappNumber,
+            announcementEnabled: form.announcementEnabled,
+            announcementTextEn: form.announcementTextEn.trim(),
+            announcementTextAr: form.announcementTextAr.trim(),
+            announcementLink: form.announcementLink.trim(),
+            promoCodeEnabled: form.promoCodeEnabled,
           }),
         },
       );
@@ -372,16 +388,52 @@ export function SettingsForm({
             </p>
           </section>
 
+          {/* Announcement Bar Section */}
           <section className="card p-4 sm:p-5">
             <div className="flex items-start gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-camel/10 text-camel">
-                <MapPin size={17} aria-hidden />
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+                <Megaphone size={17} aria-hidden />
               </span>
               <div>
-                <h2 className="font-display text-[15px] font-semibold text-ink">{t("admin.pickupTitle")}</h2>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{t("admin.pickupDesc")}</p>
+                <h2 className="font-display text-[15px] font-semibold text-ink">{t("admin.announcementTitle")}</h2>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{t("admin.announcementDesc")}</p>
               </div>
             </div>
+
+            <label className="mt-4 flex cursor-pointer items-center gap-2.5 rounded-xl border border-olive/12 bg-white/60 px-3 py-2.5">
+              <input type="checkbox" checked={form.announcementEnabled} onChange={(e) => setForm((c) => ({ ...c, announcementEnabled: e.target.checked }))} className="h-4 w-4 rounded border-olive/30 accent-olive" />
+              <span className="text-[12.5px] font-semibold text-ink">{t("admin.announcementEnabled")}</span>
+            </label>
+
+            <div className="mt-3.5 grid gap-3.5 sm:grid-cols-2">
+              <div><label htmlFor="announcementTextEn" className="field-label">{t("admin.announcementTextEn")}</label><textarea id="announcementTextEn" value={form.announcementTextEn} onChange={setField("announcementTextEn")} maxLength={300} rows={2} className="field-input" aria-invalid={Boolean(errors.announcementTextEn)} />{errors.announcementTextEn && <p className="field-error">{te(errors.announcementTextEn)}</p>}</div>
+              <div><label htmlFor="announcementTextAr" className="field-label">{t("admin.announcementTextAr")}</label><textarea id="announcementTextAr" value={form.announcementTextAr} onChange={setField("announcementTextAr")} maxLength={300} rows={2} className="field-input" dir="rtl" aria-invalid={Boolean(errors.announcementTextAr)} />{errors.announcementTextAr && <p className="field-error">{te(errors.announcementTextAr)}</p>}</div>
+              <div><label htmlFor="announcementLink" className="field-label">{t("admin.announcementLink")}</label><input id="announcementLink" type="url" value={form.announcementLink} onChange={setField("announcementLink")} maxLength={300} className="field-input" aria-invalid={Boolean(errors.announcementLink)} />{errors.announcementLink && <p className="field-error">{te(errors.announcementLink)}</p>}</div>
+            </div>
+          </section>
+
+          {/* Promo Codes Section */}
+          <section className="card p-4 sm:p-5">
+            <div className="flex items-start gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <Tag size={17} aria-hidden />
+              </span>
+              <div>
+                <h2 className="font-display text-[15px] font-semibold text-ink">{t("admin.promoTitle")}</h2>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{t("admin.promoDesc")}</p>
+              </div>
+            </div>
+
+            <label className="mt-4 flex cursor-pointer items-center gap-2.5 rounded-xl border border-olive/12 bg-white/60 px-3 py-2.5">
+              <input type="checkbox" checked={form.promoCodeEnabled} onChange={(e) => setForm((c) => ({ ...c, promoCodeEnabled: e.target.checked }))} className="h-4 w-4 rounded border-olive/30 accent-olive" />
+              <span className="text-[12.5px] font-semibold text-ink">{t("admin.promoCodeEnabled")}</span>
+            </label>
+
+            <p className="mt-2 text-[11px] text-muted">{t("admin.promoCodeHint")}</p>
+          </section>
+
+          {/* Pickup Section */}
+          <section className="card p-4 sm:p-5">
 
             <label className="mt-4 flex cursor-pointer items-center gap-2.5 rounded-xl border border-olive/12 bg-white/60 px-3 py-2.5">
               <input type="checkbox" checked={form.pickupEnabled} onChange={(e) => setForm((c) => ({ ...c, pickupEnabled: e.target.checked }))} className="h-4 w-4 rounded border-olive/30 accent-olive" />

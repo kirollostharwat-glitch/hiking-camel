@@ -58,7 +58,10 @@ export interface Product {
   descriptionEn: string;
   descriptionAr: string;
   priceCents: number;
+  originalPriceCents: number | null;
+  discountPriceCents: number | null;
   stock: number;
+  lowStockThreshold: number | null;
   category: Category;
   imageUrl: string;
   active: boolean;
@@ -116,6 +119,8 @@ export interface OrderItem {
   titleAr: string;
   imageUrl: string;
   unitPriceCents: number;
+  originalUnitPriceCents: number | null;
+  finalUnitPriceCents: number | null;
   quantity: number;
   lineTotalCents: number;
 }
@@ -140,6 +145,11 @@ export interface Order {
   discountValue: number;
   discountCents: number;
   discountReason: string | null;
+  promoCodeId: string | null;
+  promoDiscountCents: number;
+  adminDiscountCents: number;
+  adminDiscountType: "fixed" | "percent" | null;
+  adminDiscountValue: number | null;
   subtotalCents: number;
   totalCents: number;
   language: Language;
@@ -175,6 +185,11 @@ export interface StoreSettings {
   pickupHoursEn: string;
   pickupHoursAr: string;
   whatsappNumber: string;
+  announcementEnabled: boolean;
+  announcementTextEn: string;
+  announcementTextAr: string;
+  announcementLink: string;
+  promoCodeEnabled: boolean;
 }
 
 export interface SessionUser {
@@ -215,6 +230,48 @@ export interface StoreControl {
   value: string;
   updatedBy: string | null;
   updatedAt: string;
+}
+
+export interface CategoryEntity {
+  id: string;
+  slug: string;
+  nameEn: string;
+  nameAr: string;
+  descriptionEn: string;
+  descriptionAr: string;
+  sortOrder: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  discountType: "percentage" | "fixed";
+  discountValue: number;
+  isActive: boolean;
+  expiresAt: string | null;
+  maxUses: number | null;
+  usedCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Expense {
+  id: string;
+  name: string;
+  valueCents: number;
+  createdAt: string;
+}
+
+export interface PasswordResetToken {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: string;
+  used: boolean;
+  createdAt: string;
 }
 
 export interface ActivityLogEntry {

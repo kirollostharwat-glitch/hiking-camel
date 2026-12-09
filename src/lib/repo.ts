@@ -5,18 +5,22 @@ import type {
   AdminUser,
   BackupSnapshot,
   Category,
+  CategoryEntity,
   DbUser,
   DiscountType,
+  Expense,
   FulfillmentMethod,
   Language,
   Order,
   OrderItem,
   OrderListItem,
   OrderStatus,
+  PasswordResetToken,
   PaymentMethod,
   PaymentStatus,
   PreOrder,
   PreOrderStatus,
+  PromoCode,
   Product,
   Role,
   ShippingZone,
@@ -67,7 +71,10 @@ function mapProduct(row: Row): Product {
     descriptionEn: str(row.description_en),
     descriptionAr: str(row.description_ar),
     priceCents: int(row.price_cents),
+    originalPriceCents: row.original_price_cents === null || row.original_price_cents === undefined ? null : int(row.original_price_cents),
+    discountPriceCents: row.discount_price_cents === null || row.discount_price_cents === undefined ? null : int(row.discount_price_cents),
     stock: int(row.stock),
+    lowStockThreshold: row.low_stock_threshold === null || row.low_stock_threshold === undefined ? null : int(row.low_stock_threshold),
     category: str(row.category) as Category,
     imageUrl: str(row.image_url),
     active: bool(row.active),
@@ -134,6 +141,8 @@ function mapOrderItem(row: Row): OrderItem {
     titleAr: str(row.title_ar),
     imageUrl: str(row.image_url),
     unitPriceCents: int(row.unit_price_cents),
+    originalUnitPriceCents: row.original_unit_price_cents === null || row.original_unit_price_cents === undefined ? null : int(row.original_unit_price_cents),
+    finalUnitPriceCents: row.final_unit_price_cents === null || row.final_unit_price_cents === undefined ? null : int(row.final_unit_price_cents),
     quantity: int(row.quantity),
     lineTotalCents: int(row.line_total_cents),
   };
@@ -160,6 +169,11 @@ function mapOrder(row: Row, items: OrderItem[] = []): Order {
     discountValue: int(row.discount_value),
     discountCents: int(row.discount_cents),
     discountReason: nullableStr(row.discount_reason),
+    promoCodeId: nullableStr(row.promo_code_id),
+    promoDiscountCents: int(row.promo_discount_cents),
+    adminDiscountCents: int(row.admin_discount_cents),
+    adminDiscountType: nullableStr(row.admin_discount_type) as "fixed" | "percent" | null,
+    adminDiscountValue: row.admin_discount_value === null || row.admin_discount_value === undefined ? null : int(row.admin_discount_value),
     subtotalCents: int(row.subtotal_cents),
     totalCents: int(row.total_cents),
     language: (str(row.language) || "en") as Language,
@@ -221,6 +235,56 @@ function mapStoreControl(row: Row): StoreControl {
     value: str(row.value),
     updatedBy: nullableStr(row.updated_by),
     updatedAt: str(row.updated_at),
+  };
+}
+
+function mapCategory(row: Row): CategoryEntity {
+  return {
+    id: str(row.id),
+    slug: str(row.slug),
+    nameEn: str(row.name_en),
+    nameAr: str(row.name_ar),
+    descriptionEn: str(row.description_en),
+    descriptionAr: str(row.description_ar),
+    sortOrder: int(row.sort_order),
+    active: bool(row.active),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function mapPromoCode(row: Row): PromoCode {
+  return {
+    id: str(row.id),
+    code: str(row.code),
+    discountType: str(row.discount_type) as "percentage" | "fixed",
+    discountValue: int(row.discount_value),
+    isActive: bool(row.is_active),
+    expiresAt: nullableStr(row.expires_at),
+    maxUses: row.max_uses === null || row.max_uses === undefined ? null : int(row.max_uses),
+    usedCount: int(row.used_count),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function mapExpense(row: Row): Expense {
+  return {
+    id: str(row.id),
+    name: str(row.name),
+    valueCents: int(row.value_cents),
+    createdAt: str(row.created_at),
+  };
+}
+
+function mapPasswordResetToken(row: Row): PasswordResetToken {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    tokenHash: str(row.token_hash),
+    expiresAt: str(row.expires_at),
+    used: bool(row.used),
+    createdAt: str(row.created_at),
   };
 }
 
@@ -453,7 +517,10 @@ export function createProduct(input: {
   descriptionEn: string;
   descriptionAr: string;
   priceCents: number;
+  originalPriceCents?: number | null;
+  discountPriceCents?: number | null;
   stock: number;
+  lowStockThreshold?: number | null;
   category: Category;
   imageUrl: string;
   active: boolean;
@@ -471,19 +538,25 @@ export function createProduct(input: {
 }): Product {
   const db = getDb();
   const id = crypto.randomUUID();
+  const slug = input.titleEn
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+    .substring(0, 80) || id;
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO products (
       id, slug, title_en, title_ar, description_en, description_ar,
       price_cents, stock, category, image_url, active, preorder_enabled,
+      created_at, updated_at,
       spec_weight_en, spec_weight_ar, spec_capacity_en, spec_capacity_ar,
       spec_waterproof_en, spec_waterproof_ar, spec_material_en, spec_material_ar,
       spec_size_notes_en, spec_size_notes_ar,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      original_price_cents, discount_price_cents, low_stock_threshold
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
-    id,
+    slug,
     input.titleEn,
     input.titleAr,
     input.descriptionEn,
@@ -494,6 +567,8 @@ export function createProduct(input: {
     input.imageUrl,
     input.active ? 1 : 0,
     input.preorderEnabled ? 1 : 0,
+    now,
+    now,
     input.specWeightEn ?? "",
     input.specWeightAr ?? "",
     input.specCapacityEn ?? "",
@@ -504,8 +579,9 @@ export function createProduct(input: {
     input.specMaterialAr ?? "",
     input.specSizeNotesEn ?? "",
     input.specSizeNotesAr ?? "",
-    now,
-    now,
+    input.originalPriceCents ?? null,
+    input.discountPriceCents ?? null,
+    input.lowStockThreshold ?? null,
   );
   const created = getProduct(id);
   if (!created) throw new Error("Product creation failed");
@@ -520,7 +596,10 @@ export function updateProduct(
     descriptionEn: string;
     descriptionAr: string;
     priceCents: number;
+    originalPriceCents: number | null;
+    discountPriceCents: number | null;
     stock: number;
+    lowStockThreshold: number | null;
     category: Category;
     imageUrl: string;
     active: boolean;
@@ -543,7 +622,8 @@ export function updateProduct(
     .prepare(`
       UPDATE products SET
         title_en = ?, title_ar = ?, description_en = ?, description_ar = ?,
-        price_cents = ?, stock = ?, category = ?, image_url = ?, active = ?,
+        price_cents = ?, original_price_cents = ?, discount_price_cents = ?, stock = ?, low_stock_threshold = ?,
+        category = ?, image_url = ?, active = ?,
         preorder_enabled = ?,
         spec_weight_en = ?, spec_weight_ar = ?, spec_capacity_en = ?, spec_capacity_ar = ?,
         spec_waterproof_en = ?, spec_waterproof_ar = ?, spec_material_en = ?, spec_material_ar = ?,
@@ -557,7 +637,10 @@ export function updateProduct(
       input.descriptionEn ?? existing.descriptionEn,
       input.descriptionAr ?? existing.descriptionAr,
       input.priceCents ?? existing.priceCents,
+      input.originalPriceCents ?? existing.originalPriceCents,
+      input.discountPriceCents ?? existing.discountPriceCents,
       input.stock ?? existing.stock,
+      input.lowStockThreshold ?? existing.lowStockThreshold,
       input.category ?? existing.category,
       input.imageUrl ?? existing.imageUrl,
       (input.active ?? existing.active) ? 1 : 0,
@@ -584,6 +667,10 @@ export function deleteProduct(id: string): boolean {
 
 export function countProducts(): number {
   return int((getDb().prepare("SELECT COUNT(*) AS c FROM products").get() as Row).c);
+}
+
+export function getProductCountByCategory(slug: string): number {
+  return int((getDb().prepare("SELECT COUNT(*) AS c FROM products WHERE category = ?").get(slug) as Row).c);
 }
 
 /* ── Backup Snapshots ──────────────────────────────────────────────────── */
@@ -678,6 +765,249 @@ export function setStoreControl(key: string, value: string, updatedBy: string | 
   `).run(key, value, updatedBy, new Date().toISOString());
 }
 
+/* ── Categories ───────────────────────────────────────────────────────────── */
+
+export function listCategories(options: { activeOnly?: boolean } = {}): CategoryEntity[] {
+  const sql = options.activeOnly
+    ? "SELECT * FROM categories WHERE active = 1 ORDER BY sort_order ASC, name_en ASC"
+    : "SELECT * FROM categories ORDER BY sort_order ASC, name_en ASC";
+  return (getDb().prepare(sql).all() as Row[]).map(mapCategory);
+}
+
+export function getCategory(id: string): CategoryEntity | null {
+  const row = getDb().prepare("SELECT * FROM categories WHERE id = ?").get(id) as Row | undefined;
+  return row ? mapCategory(row) : null;
+}
+
+export function getCategoryBySlug(slug: string): CategoryEntity | null {
+  const row = getDb().prepare("SELECT * FROM categories WHERE slug = ?").get(slug) as Row | undefined;
+  return row ? mapCategory(row) : null;
+}
+
+export function createCategory(input: {
+  slug: string;
+  nameEn: string;
+  nameAr: string;
+  descriptionEn?: string;
+  descriptionAr?: string;
+  sortOrder?: number;
+  active?: boolean;
+}): CategoryEntity {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(`
+      INSERT INTO categories (
+        id, slug, name_en, name_ar, description_en, description_ar, sort_order, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      id,
+      input.slug,
+      input.nameEn,
+      input.nameAr,
+      input.descriptionEn ?? "",
+      input.descriptionAr ?? "",
+      input.sortOrder ?? 0,
+      input.active ? 1 : 0,
+      now,
+      now,
+    );
+  const created = getCategory(id);
+  if (!created) throw new Error("Category creation failed");
+  return created;
+}
+
+export function updateCategory(
+  id: string,
+  input: Partial<{
+    slug: string;
+    nameEn: string;
+    nameAr: string;
+    descriptionEn: string;
+    descriptionAr: string;
+    sortOrder: number;
+    active: boolean;
+  }>,
+): CategoryEntity | null {
+  const existing = getCategory(id);
+  if (!existing) return null;
+  getDb()
+    .prepare(`
+      UPDATE categories SET
+        slug = ?, name_en = ?, name_ar = ?, description_en = ?, description_ar = ?,
+        sort_order = ?, active = ?, updated_at = ?
+      WHERE id = ?
+    `)
+    .run(
+      input.slug ?? existing.slug,
+      input.nameEn ?? existing.nameEn,
+      input.nameAr ?? existing.nameAr,
+      input.descriptionEn ?? existing.descriptionEn,
+      input.descriptionAr ?? existing.descriptionAr,
+      input.sortOrder ?? existing.sortOrder,
+      (input.active ?? existing.active) ? 1 : 0,
+      new Date().toISOString(),
+      id,
+    );
+  return getCategory(id);
+}
+
+export function deleteCategory(id: string): boolean {
+  return getDb().prepare("DELETE FROM categories WHERE id = ?").run(id).changes > 0;
+}
+
+/* ── Promo Codes ──────────────────────────────────────────────────────────── */
+
+export function listPromoCodes(options: { activeOnly?: boolean } = {}): PromoCode[] {
+  const sql = options.activeOnly
+    ? "SELECT * FROM promo_codes WHERE is_active = 1 ORDER BY created_at DESC"
+    : "SELECT * FROM promo_codes ORDER BY created_at DESC";
+  return (getDb().prepare(sql).all() as Row[]).map(mapPromoCode);
+}
+
+export function getPromoCode(id: string): PromoCode | null {
+  const row = getDb().prepare("SELECT * FROM promo_codes WHERE id = ?").get(id) as Row | undefined;
+  return row ? mapPromoCode(row) : null;
+}
+
+export function getPromoCodeByCode(code: string): PromoCode | null {
+  const row = getDb().prepare("SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE").get(code.toUpperCase()) as Row | undefined;
+  return row ? mapPromoCode(row) : null;
+}
+
+export function createPromoCode(input: {
+  code: string;
+  discountType: "percentage" | "fixed";
+  discountValue: number;
+  isActive?: boolean;
+  expiresAt?: string | null;
+  maxUses?: number | null;
+}): PromoCode {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const normalizedCode = input.code.toUpperCase().trim();
+  getDb()
+    .prepare(`
+      INSERT INTO promo_codes (
+        id, code, discount_type, discount_value, is_active, expires_at, max_uses, used_count, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `)
+    .run(
+      id,
+      normalizedCode,
+      input.discountType,
+      input.discountValue,
+      input.isActive ? 1 : 0,
+      input.expiresAt ?? null,
+      input.maxUses ?? null,
+      now,
+      now,
+    );
+  const created = getPromoCode(id);
+  if (!created) throw new Error("Promo code creation failed");
+  return created;
+}
+
+export function updatePromoCode(
+  id: string,
+  input: Partial<{
+    code: string;
+    discountType: "percentage" | "fixed";
+    discountValue: number;
+    isActive: boolean;
+    expiresAt: string | null;
+    maxUses: number | null;
+  }>,
+): PromoCode | null {
+  const existing = getPromoCode(id);
+  if (!existing) return null;
+  const normalizedCode = input.code ? input.code.toUpperCase().trim() : existing.code;
+  getDb()
+    .prepare(`
+      UPDATE promo_codes SET
+        code = ?, discount_type = ?, discount_value = ?, is_active = ?,
+        expires_at = ?, max_uses = ?, updated_at = ?
+      WHERE id = ?
+    `)
+    .run(
+      normalizedCode,
+      input.discountType ?? existing.discountType,
+      input.discountValue ?? existing.discountValue,
+      (input.isActive ?? existing.isActive) ? 1 : 0,
+      input.expiresAt ?? existing.expiresAt,
+      input.maxUses ?? existing.maxUses,
+      new Date().toISOString(),
+      id,
+    );
+  return getPromoCode(id);
+}
+
+export function deletePromoCode(id: string): boolean {
+  return getDb().prepare("DELETE FROM promo_codes WHERE id = ?").run(id).changes > 0;
+}
+
+export function incrementPromoCodeUsage(id: string): void {
+  getDb().prepare("UPDATE promo_codes SET used_count = used_count + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+}
+
+/* ── Expenses ─────────────────────────────────────────────────────────────── */
+
+export function listExpenses(): Expense[] {
+  return (getDb().prepare("SELECT * FROM expenses ORDER BY created_at DESC").all() as Row[]).map(mapExpense);
+}
+
+export function createExpense(input: { name: string; valueCents: number }): Expense {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(`
+      INSERT INTO expenses (id, name, value_cents, created_at)
+      VALUES (?, ?, ?, ?)
+    `)
+    .run(id, input.name, input.valueCents, now);
+  const created = getDb().prepare("SELECT * FROM expenses WHERE id = ?").get(id) as Row | undefined;
+  if (!created) throw new Error("Expense creation failed");
+  return mapExpense(created);
+}
+
+export function deleteExpense(id: string): boolean {
+  return getDb().prepare("DELETE FROM expenses WHERE id = ?").run(id).changes > 0;
+}
+
+export function getTotalExpenses(): number {
+  const row = getDb().prepare("SELECT COALESCE(SUM(value_cents), 0) AS total FROM expenses").get() as Row | undefined;
+  return row ? int(row.total) : 0;
+}
+
+/* ── Password Reset Tokens ────────────────────────────────────────────────── */
+
+export function createPasswordResetToken(userId: string, tokenHash: string, expiresAt: string): PasswordResetToken {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(`
+      INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, used, created_at)
+      VALUES (?, ?, ?, ?, 0, ?)
+    `)
+    .run(id, userId, tokenHash, expiresAt, now);
+  const created = getDb().prepare("SELECT * FROM password_reset_tokens WHERE id = ?").get(id) as Row | undefined;
+  if (!created) throw new Error("Password reset token creation failed");
+  return mapPasswordResetToken(created);
+}
+
+export function getValidPasswordResetToken(tokenHash: string): PasswordResetToken | null {
+  const now = new Date().toISOString();
+  const row = getDb()
+    .prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND expires_at > ? AND used = 0")
+    .get(tokenHash, now) as Row | undefined;
+  return row ? mapPasswordResetToken(row) : null;
+}
+
+export function markPasswordResetTokenUsed(id: string): void {
+  getDb().prepare("UPDATE password_reset_tokens SET used = 1 WHERE id = ?").run(id);
+}
+
 /* ── Settings ───────────────────────────────────────────────────────────── */
 
 export function getSettings(): StoreSettings {
@@ -702,6 +1032,11 @@ export function getSettings(): StoreSettings {
     pickupHoursEn: map.get("pickup_hours_en") || "Daily, 11:00 AM – 8:00 PM",
     pickupHoursAr: map.get("pickup_hours_ar") || "يوميًا، ١١ ص – ٨ م",
     whatsappNumber: map.get("whatsapp_number") || "201273648772",
+    announcementEnabled: (map.get("announcement_enabled") ?? "0") === "1",
+    announcementTextEn: map.get("announcement_text_en") || "",
+    announcementTextAr: map.get("announcement_text_ar") || "",
+    announcementLink: map.get("announcement_link") || "",
+    promoCodeEnabled: (map.get("promo_code_enabled") ?? "0") === "1",
   };
 }
 

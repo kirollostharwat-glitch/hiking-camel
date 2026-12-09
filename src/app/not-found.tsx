@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { ArrowRight, Compass } from "lucide-react";
 import { Logo } from "@/components/ui/logo";

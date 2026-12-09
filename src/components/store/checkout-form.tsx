@@ -14,6 +14,7 @@ import {
   MapPin,
   Smartphone,
   Store,
+  Tag,
   Trash2,
   Truck,
   UploadCloud,
@@ -87,6 +88,11 @@ export function CheckoutForm({
   const [banner, setBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [promoCode, setPromoCode] = useState("");
+  const [appliedPromoCode, setAppliedPromoCode] = useState<{ code: string; discountCents: number } | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [applyingPromoCode, setApplyingPromoCode] = useState(false);
+  const [showPromoInput, setShowPromoInput] = useState(false);
 
   useEffect(() => {
     if (!receipt) {
@@ -106,7 +112,8 @@ export function CheckoutForm({
   const isPickup = form.fulfillmentMethod === "pickup";
   const selectedZone = zones.find((zone) => zone.id === form.shippingZoneId) ?? null;
   const shipping = isPickup ? 0 : selectedZone?.feeCents ?? settings.shippingFeeCents;
-  const total = subtotal + shipping;
+  const promoDiscount = appliedPromoCode?.discountCents ?? 0;
+  const total = Math.max(0, subtotal + shipping - promoDiscount);
   const hasUnavailable = resolved.some((item) => !item.available);
   const itemCount = resolved.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -167,6 +174,37 @@ export function CheckoutForm({
       delete next.shippingZoneId;
       return next;
     });
+  };
+
+  const handleApplyPromoCode = async () => {
+    if (!promoCode.trim() || applyingPromoCode) return;
+    setApplyingPromoCode(true);
+    setPromoError(null);
+    try {
+      const res = await fetch("/api/checkout/promo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: promoCode.trim().toUpperCase(), subtotal, language }),
+        credentials: "same-origin",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPromoError(data.error || "checkout.promoInvalid");
+        return;
+      }
+      setAppliedPromoCode({ code: data.code, discountCents: data.discountCents });
+      setShowPromoInput(false);
+      setPromoCode("");
+    } catch {
+      setPromoError(t("checkout.promoError"));
+    } finally {
+      setApplyingPromoCode(false);
+    }
+  };
+
+  const handleRemovePromoCode = () => {
+    setAppliedPromoCode(null);
+    setShowPromoInput(true);
   };
 
   const onFile = (file: File | null) => {
@@ -240,6 +278,9 @@ export function CheckoutForm({
       data.set("shippingZoneId", isPickup ? "" : form.shippingZoneId);
       data.set("transactionRef", form.transactionRef);
       data.set("language", language);
+      if (appliedPromoCode) {
+        data.set("promoCode", appliedPromoCode.code);
+      }
       if (form.paymentMethod === "instapay" && receipt) {
         data.set("receipt", receipt, receipt.name || "receipt.jpg");
       }
@@ -765,6 +806,60 @@ export function CheckoutForm({
             </ul>
 
             <dl className="mt-4 space-y-2 border-t border-olive/10 pt-4 text-[12.5px]">
+              {settings.promoCodeEnabled && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-muted">{t("checkout.promoCode")}</dt>
+                    <dd className="font-semibold text-camel">
+                      <button
+                        type="button"
+                        onClick={() => setShowPromoInput(true)}
+                        className="flex items-center gap-1 text-[11px] font-semibold text-camel hover:text-olive"
+                      >
+                        <Tag size={12} aria-hidden /> {t("checkout.enterPromoCode")}
+                      </button>
+                    </dd>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={promoCode}
+                      onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                      placeholder={t("checkout.promoCodePlaceholder")}
+                      className="field-input flex-1"
+                      maxLength={30}
+                      disabled={!!appliedPromoCode}
+                    />
+                    {!appliedPromoCode ? (
+                      <button
+                        type="button"
+                        onClick={handleApplyPromoCode}
+                        disabled={!promoCode.trim() || applyingPromoCode}
+                        className="btn-secondary min-h-9 px-3 text-[11px]"
+                      >
+                        {applyingPromoCode ? t("checkout.applying") : t("checkout.apply")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleRemovePromoCode}
+                        className="btn-ghost min-h-9 px-3 text-[11px] text-red-600 hover:bg-red-50"
+                      >
+                        {t("checkout.removePromoCode")}
+                      </button>
+                    )}
+                  </div>
+                  {promoError && (
+                    <p className="field-error text-[11px]">{te(promoError)}</p>
+                  )}
+                  {appliedPromoCode && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-700">
+                      <dt>{t("checkout.promoCodeApplied", { code: appliedPromoCode.code })}</dt>
+                      <dd className="font-semibold">-{formatEGP(appliedPromoCode.discountCents, language)}</dd>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-muted">{t("common.subtotal")}</dt>
                 <dd className="font-semibold">{formatEGP(subtotal, language)}</dd>

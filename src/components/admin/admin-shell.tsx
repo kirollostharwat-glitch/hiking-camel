@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BadgeCheck,
+  Folder,
   ClipboardList,
   Database,
   LayoutDashboard,
@@ -47,6 +48,7 @@ export function AdminShell({
     { href: "/admin/orders", label: t("admin.navOrders"), icon: Package, exact: false, badge: pendingCount },
     { href: "/admin/preorders", label: t("admin.navPreOrders"), icon: ClipboardList, exact: false, badge: 0 },
     { href: "/admin/products", label: t("admin.navProducts"), icon: ShoppingBag, exact: false, badge: 0 },
+    { href: "/admin/categories", label: t("admin.navCategories"), icon: Folder, exact: false, badge: 0 },
     { href: "/admin/team", label: t("admin.navTeam"), icon: Users, exact: false, badge: 0, ownerOnly: true },
     { href: "/admin/backups", label: t("admin.navBackups"), icon: Database, exact: false, badge: 0, ownerOnly: true },
     { href: "/admin/activity", label: t("admin.navActivity"), icon: Shield, exact: false, badge: 0 },

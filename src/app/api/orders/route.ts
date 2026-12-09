@@ -84,6 +84,7 @@ export async function POST(request: Request) {
       user,
       fields,
       receipt,
+      promoCode: form.get("promoCode") as string | null,
     });
 
     after(async () => {

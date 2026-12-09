@@ -140,6 +140,11 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   pickup_location_ar: "نقطة استلام Hiking Camel — المعادي، القاهرة",
   pickup_hours_en: "Daily, 11:00 AM – 8:00 PM",
   pickup_hours_ar: "يوميًا، ١١ ص – ٨ م",
+  announcement_enabled: "0",
+  announcement_text_en: "",
+  announcement_text_ar: "",
+  announcement_link: "",
+  promo_code_enabled: "0",
 };
 
 function createSchema(db: DatabaseSync) {
@@ -176,11 +181,24 @@ function createSchema(db: DatabaseSync) {
       description_en TEXT NOT NULL DEFAULT '',
       description_ar TEXT NOT NULL DEFAULT '',
       price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+      original_price_cents INTEGER,
+      discount_price_cents INTEGER,
       stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+      low_stock_threshold INTEGER,
       category TEXT NOT NULL,
       image_url TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
       preorder_enabled INTEGER NOT NULL DEFAULT 0,
+      spec_weight_en TEXT NOT NULL DEFAULT '',
+      spec_weight_ar TEXT NOT NULL DEFAULT '',
+      spec_capacity_en TEXT NOT NULL DEFAULT '',
+      spec_capacity_ar TEXT NOT NULL DEFAULT '',
+      spec_waterproof_en TEXT NOT NULL DEFAULT '',
+      spec_waterproof_ar TEXT NOT NULL DEFAULT '',
+      spec_material_en TEXT NOT NULL DEFAULT '',
+      spec_material_ar TEXT NOT NULL DEFAULT '',
+      spec_size_notes_en TEXT NOT NULL DEFAULT '',
+      spec_size_notes_ar TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -207,6 +225,11 @@ function createSchema(db: DatabaseSync) {
       discount_value INTEGER NOT NULL DEFAULT 0,
       discount_cents INTEGER NOT NULL DEFAULT 0,
       discount_reason TEXT,
+      promo_code_id TEXT,
+      promo_discount_cents INTEGER NOT NULL DEFAULT 0,
+      admin_discount_cents INTEGER NOT NULL DEFAULT 0,
+      admin_discount_type TEXT CHECK (admin_discount_type IN ('fixed', 'percent')),
+      admin_discount_value INTEGER,
       subtotal_cents INTEGER NOT NULL,
       total_cents INTEGER NOT NULL,
       language TEXT NOT NULL DEFAULT 'en',
@@ -233,6 +256,8 @@ function createSchema(db: DatabaseSync) {
       title_ar TEXT NOT NULL,
       image_url TEXT NOT NULL,
       unit_price_cents INTEGER NOT NULL,
+      original_unit_price_cents INTEGER,
+      final_unit_price_cents INTEGER,
       quantity INTEGER NOT NULL,
       line_total_cents INTEGER NOT NULL
     );
@@ -342,6 +367,53 @@ function createSchema(db: DatabaseSync) {
       updated_by TEXT,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name_en TEXT NOT NULL,
+      name_ar TEXT NOT NULL DEFAULT '',
+      description_en TEXT NOT NULL DEFAULT '',
+      description_ar TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_categories_active ON categories(active, sort_order);
+
+    CREATE TABLE IF NOT EXISTS promo_codes (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      discount_type TEXT NOT NULL CHECK (discount_type IN ('percentage', 'fixed')),
+      discount_value INTEGER NOT NULL CHECK (discount_value > 0),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      expires_at TEXT,
+      max_uses INTEGER,
+      used_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_promo_codes_active ON promo_codes(is_active);
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      value_cents INTEGER NOT NULL CHECK (value_cents > 0),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_expenses_created ON expenses(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_password_reset_expires ON password_reset_tokens(expires_at);
   `);
 }
 
@@ -360,6 +432,19 @@ function migrateSchema(db: DatabaseSync) {
   };
 
   addColumn("products", "preorder_enabled", "INTEGER NOT NULL DEFAULT 0");
+  addColumn("products", "spec_weight_en", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_weight_ar", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_capacity_en", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_capacity_ar", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_waterproof_en", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_waterproof_ar", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_material_en", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_material_ar", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_size_notes_en", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "spec_size_notes_ar", "TEXT NOT NULL DEFAULT ''");
+  addColumn("products", "original_price_cents", "INTEGER");
+  addColumn("products", "discount_price_cents", "INTEGER");
+  addColumn("products", "low_stock_threshold", "INTEGER");
   addColumn("orders", "fulfillment_method", "TEXT NOT NULL DEFAULT 'delivery'");
   addColumn("orders", "shipping_zone_id", "TEXT");
   addColumn("orders", "shipping_zone_name_en", "TEXT");
@@ -369,6 +454,13 @@ function migrateSchema(db: DatabaseSync) {
   addColumn("orders", "discount_value", "INTEGER NOT NULL DEFAULT 0");
   addColumn("orders", "discount_cents", "INTEGER NOT NULL DEFAULT 0");
   addColumn("orders", "discount_reason", "TEXT");
+  addColumn("orders", "promo_code_id", "TEXT");
+  addColumn("orders", "promo_discount_cents", "INTEGER NOT NULL DEFAULT 0");
+  addColumn("orders", "admin_discount_cents", "INTEGER NOT NULL DEFAULT 0");
+  addColumn("orders", "admin_discount_type", "TEXT");
+  addColumn("orders", "admin_discount_value", "INTEGER");
+  addColumn("order_items", "original_unit_price_cents", "INTEGER");
+  addColumn("order_items", "final_unit_price_cents", "INTEGER");
   addColumn("activity_log", "actor_role", "TEXT");
   addColumn("activity_log", "ip_address", "TEXT");
   addColumn("users", "session_version", "INTEGER NOT NULL DEFAULT 1");
@@ -446,6 +538,29 @@ function seed(db: DatabaseSync) {
   );
   for (const [key, value] of Object.entries(defaultControls)) {
     controlStmt.run(key, value, current);
+  }
+
+  // Seed default categories
+  const categoriesSeeded = db
+    .prepare("SELECT value FROM app_meta WHERE key = ?")
+    .get("categories_seed_v1") as { value: string } | undefined;
+  if (!categoriesSeeded) {
+    const insertCategory = db.prepare(`
+      INSERT OR IGNORE INTO categories (
+        id, slug, name_en, name_ar, description_en, description_ar, sort_order, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `);
+    insertCategory.run("packs", "packs", "Backpacks", "حقائب الظهر", "Backpacks for hiking and trekking", "حقائب ظهر للمشي والرحلات", 10, current, current);
+    insertCategory.run("shelter", "shelter", "Tents & Shelter", "الخيام والمبيت", "Tents and shelter for camping", "خيام ومبيت للتخييم", 20, current, current);
+    insertCategory.run("footwear", "footwear", "Footwear", "أحذية المشي", "Hiking boots and trail shoes", "أحذية مشي وأحذية مسارات", 30, current, current);
+    insertCategory.run("apparel", "apparel", "Apparel", "الملابس", "Outdoor clothing and jackets", "ملابس خارجية وجواكت", 40, current, current);
+    insertCategory.run("hydration", "hydration", "Hydration", "المياه والترطيب", "Water bottles and hydration systems", "زجاجات مياه وأنظمة ترطيب", 50, current, current);
+    insertCategory.run("accessories", "accessories", "Accessories", "الإكسسوارات", "Hiking accessories and gear", "إكسسوارات ومعدات المشي", 60, current, current);
+    insertCategory.run("camp", "camp", "Camp Kitchen", "أدوات المخيم", "Camp stoves and cooking gear", "مواقد مخيم وأدوات طبخ", 70, current, current);
+    db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)").run(
+      "categories_seed_v1",
+      current,
+    );
   }
 
   // Ensure owner exists in admin_users table

@@ -4,6 +4,8 @@ import type { Language } from "@/lib/types";
 import { CartProvider } from "./cart-provider";
 import { LanguageProvider } from "./language-provider";
 import { ToastProvider } from "./toast-provider";
+import { SettingsProvider } from "./settings-provider";
+import { AnnouncementWrapper } from "./announcement-wrapper";
 
 export function AppProviders({
   initialLanguage,
@@ -15,7 +17,13 @@ export function AppProviders({
   return (
     <LanguageProvider initialLanguage={initialLanguage}>
       <ToastProvider>
-        <CartProvider>{children}</CartProvider>
+        <SettingsProvider>
+          <CartProvider>
+            <AnnouncementWrapper>
+              {children}
+            </AnnouncementWrapper>
+          </CartProvider>
+        </SettingsProvider>
       </ToastProvider>
     </LanguageProvider>
   );

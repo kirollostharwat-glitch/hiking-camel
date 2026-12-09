@@ -3,6 +3,7 @@ import { ApiError } from "./security";
 import {
   getOrderById,
   getProduct,
+  getPromoCodeByCode,
   getSettings,
   getShippingZone,
   type DashboardStats,
@@ -47,13 +48,13 @@ function uniqueOrderNumber(): string {
   }
   throw new ApiError(500, "errors.generic");
 }
-
 export async function createOrder(input: {
   user: SessionUser;
   fields: OrderFields;
   receipt: ReceiptInput;
+  promoCode?: string | null;
 }): Promise<Order> {
-  const { user, fields, receipt } = input;
+  const { user, fields, receipt, promoCode } = input;
   const settings = getSettings();
 
   if (fields.paymentMethod === "instapay" && !receipt) {
@@ -123,7 +124,39 @@ export async function createOrder(input: {
     fields.language === "ar" ? settings.pickupLocationAr : settings.pickupLocationEn;
   const address =
     fulfillmentMethod === "pickup" ? fields.address.trim() || pickupLocation : fields.address;
-  const totalCents = subtotalCents + shippingFee;
+
+  // Handle promo code
+  let promoDiscountCents = 0;
+  let promoCodeId: string | null = null;
+  let discountType: "none" | "fixed" | "percent" = "none";
+  let discountValue = 0;
+  let discountReason: string | null = null;
+
+  if (promoCode && promoCode.trim() && settings.promoCodeEnabled) {
+    const promo = getPromoCodeByCode(promoCode.trim().toUpperCase());
+    if (promo && promo.isActive) {
+      if (!promo.expiresAt || new Date(promo.expiresAt) >= new Date()) {
+        if (promo.maxUses === null || promo.usedCount < promo.maxUses) {
+          if (promo.discountType === "percentage") {
+            promoDiscountCents = Math.round((subtotalCents * promo.discountValue) / 100);
+            discountType = "percent";
+            discountValue = promo.discountValue;
+          } else {
+            promoDiscountCents = promo.discountValue * 100;
+            discountType = "fixed";
+            discountValue = promo.discountValue;
+          }
+          if (promoDiscountCents > subtotalCents) {
+            promoDiscountCents = subtotalCents;
+          }
+          promoCodeId = promo.id;
+          discountReason = `Promo code: ${promo.code}`;
+        }
+      }
+    }
+  }
+
+  const totalCents = subtotalCents + shippingFee - promoDiscountCents;
   const paymentStatus: PaymentStatus =
     fields.paymentMethod === "instapay" ? "pending_verification" : "cod_unpaid";
   const status: OrderStatus =
@@ -141,10 +174,12 @@ export async function createOrder(input: {
         payment_method, payment_status, status, fulfillment_method,
         shipping_zone_id, shipping_zone_name_en, shipping_zone_name_ar, shipping_fee_cents,
         discount_type, discount_value, discount_cents, discount_reason,
+        promo_code_id, promo_discount_cents,
         subtotal_cents, total_cents,
         language, transaction_ref, receipt_path, receipt_mime, receipt_size,
-        admin_note, stock_restored, verified_by, verified_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, 0, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL, ?, ?)
+        admin_note, stock_restored, verified_by, verified_at, created_at, updated_at,
+        promo_code_id, promo_discount_cents, admin_discount_cents, admin_discount_type, admin_discount_value
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       orderId,
       orderNumber,
@@ -161,6 +196,12 @@ export async function createOrder(input: {
       shippingZoneNameEn,
       shippingZoneNameAr,
       shippingFee,
+      discountType,
+      discountValue,
+      0,
+      discountReason,
+      promoCodeId,
+      promoDiscountCents,
       subtotalCents,
       totalCents,
       fields.language,
@@ -168,8 +209,17 @@ export async function createOrder(input: {
       receipt?.path ?? null,
       receipt?.mime ?? null,
       receipt?.size ?? null,
+      "",
+      0,
+      null,
+      null,
       now,
       now,
+      promoCodeId,
+      promoDiscountCents,
+      0,
+      null,
+      null,
     );
 
     const items: OrderItem[] = [];
@@ -183,11 +233,14 @@ export async function createOrder(input: {
 
       const itemId = crypto.randomUUID();
       const lineTotal = product.priceCents * quantity;
+      const originalUnitPriceCents = product.originalPriceCents ?? product.priceCents;
+      const finalUnitPriceCents = product.discountPriceCents ?? product.priceCents;
       db.prepare(`
         INSERT INTO order_items (
           id, order_id, product_id, title_en, title_ar, image_url,
-          unit_price_cents, quantity, line_total_cents
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          unit_price_cents, original_unit_price_cents, final_unit_price_cents,
+          quantity, line_total_cents
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         itemId,
         orderId,
@@ -196,6 +249,8 @@ export async function createOrder(input: {
         product.titleAr,
         product.imageUrl,
         product.priceCents,
+        originalUnitPriceCents,
+        finalUnitPriceCents,
         quantity,
         lineTotal,
       );
@@ -207,10 +262,18 @@ export async function createOrder(input: {
         titleAr: product.titleAr,
         imageUrl: product.imageUrl,
         unitPriceCents: product.priceCents,
+        originalUnitPriceCents,
+        finalUnitPriceCents,
         quantity,
         lineTotalCents: lineTotal,
       });
     }
+
+    // Increment promo code usage count
+    if (promoCodeId) {
+      db.prepare("UPDATE promo_codes SET used_count = used_count + 1, updated_at = ? WHERE id = ?").run(now, promoCodeId);
+    }
+
     return items;
   });
 
@@ -420,6 +483,22 @@ export function editOrder(
     fields.discountType as DiscountType,
     fields.discountValue,
   );
+
+  // Admin discount
+  let adminDiscountCents = 0;
+  let adminDiscountType: "fixed" | "percent" | null = null;
+  let adminDiscountValue: number | null = null;
+  if (fields.adminDiscountType && fields.adminDiscountValue !== null && fields.adminDiscountValue !== undefined) {
+    if (fields.adminDiscountType === "percent") {
+      adminDiscountCents = Math.round((subtotalCents * fields.adminDiscountValue) / 100);
+    } else {
+      adminDiscountCents = Math.round(fields.adminDiscountValue * 100);
+    }
+    if (adminDiscountCents > subtotalCents) {
+      adminDiscountCents = subtotalCents;
+    }
+  }
+
   const settings = getSettings();
 
   let shippingFee = 0;
@@ -456,7 +535,7 @@ export function editOrder(
     fields.fulfillmentMethod === "pickup"
       ? fields.address.trim() || pickupLocation
       : fields.address;
-  const totalCents = Math.max(0, subtotalCents + shippingFee - discountCents);
+  const totalCents = Math.max(0, subtotalCents + shippingFee - discountCents - adminDiscountCents);
   const now = new Date().toISOString();
   const previousQuantities = new Map(
     existing.items.map((item) => [item.productId, item.quantity]),
@@ -534,6 +613,7 @@ export function editOrder(
         fulfillment_method = ?, shipping_zone_id = ?, shipping_zone_name_en = ?,
         shipping_zone_name_ar = ?, shipping_fee_cents = ?,
         discount_type = ?, discount_value = ?, discount_cents = ?, discount_reason = ?,
+        admin_discount_type = ?, admin_discount_value = ?, admin_discount_cents = ?,
         subtotal_cents = ?, total_cents = ?, admin_note = ?, stock_restored = ?,
         verified_by = ?, verified_at = ?, updated_at = ?
       WHERE id = ?
@@ -554,6 +634,9 @@ export function editOrder(
       Math.round(fields.discountValue),
       discountCents,
       fields.discountReason,
+      fields.adminDiscountType ?? null,
+      fields.adminDiscountValue ?? null,
+      adminDiscountCents,
       subtotalCents,
       totalCents,
       fields.adminNote,
@@ -628,4 +711,4 @@ export function deleteOrder(orderId: string, admin: SessionUser): void {
   });
 }
 
-export type { DashboardStats, PaymentMethod };
+// Types are exported from ./types
