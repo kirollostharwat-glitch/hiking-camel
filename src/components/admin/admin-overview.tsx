@@ -22,6 +22,7 @@ import {
 import { PaymentBadge, StatusBadge } from "@/components/ui/status-badge";
 import { useI18n } from "@/components/providers/language-provider";
 import { formatDateShort, formatEGP } from "@/lib/format";
+import { categoryLabel } from "@/lib/labels";
 import type { DashboardStats } from "@/lib/repo";
 import type { OrderListItem, Product, SessionUser } from "@/lib/types";
 
@@ -41,6 +42,48 @@ type ActivityItem = {
   actorEmail: string | null;
   createdAt: string;
 };
+
+// Friendly labels for activity actions
+const ACTIVITY_ACTION_LABELS: Record<string, { en: string; ar: string }> = {
+  settings_updated: { en: "Settings updated", ar: "تم تحديث الإعدادات" },
+  product_created: { en: "Product created", ar: "تم إنشاء منتج" },
+  product_updated: { en: "Product updated", ar: "تم تحديث منتج" },
+  product_deleted: { en: "Product deleted", ar: "تم حذف منتج" },
+  order_payment_verified: { en: "Payment verified", ar: "تم التحقق من الدفع" },
+  order_payment_rejected: { en: "Payment rejected", ar: "تم رفض الدفع" },
+  order_status_updated: { en: "Order status updated", ar: "تم تحديث حالة الطلب" },
+  order_deleted: { en: "Order deleted", ar: "تم حذف طلب" },
+  order_edited: { en: "Order edited", ar: "تم تعديل طلب" },
+  team_member_created: { en: "Team member created", ar: "تم إنشاء عضو فريق" },
+  team_member_updated: { en: "Team member updated", ar: "تم تحديث عضو فريق" },
+  team_member_deleted: { en: "Team member deleted", ar: "تم حذف عضو فريق" },
+  sessions_revoked: { en: "Sessions revoked", ar: "تم إلغاء الجلسات" },
+  backup_created: { en: "Backup created", ar: "تم إنشاء نسخة احتياطية" },
+  backup_restored: { en: "Backup restored", ar: "تم استعادة نسخة احتياطية" },
+  backup_deleted: { en: "Backup deleted", ar: "تم حذف نسخة احتياطية" },
+  backup_uploaded: { en: "Backup uploaded", ar: "تم رفع نسخة احتياطية" },
+  category_created: { en: "Category created", ar: "تم إنشاء فئة" },
+  category_updated: { en: "Category updated", ar: "تم تحديث فئة" },
+  category_deleted: { en: "Category deleted", ar: "تم حذف فئة" },
+  promo_code_created: { en: "Promo code created", ar: "تم إنشاء كود ترويجي" },
+  promo_code_updated: { en: "Promo code updated", ar: "تم تحديث كود ترويجي" },
+  promo_code_deleted: { en: "Promo code deleted", ar: "تم حذف كود ترويجي" },
+  shipping_zone_created: { en: "Shipping zone created", ar: "تم إنشاء منطقة شحن" },
+  shipping_zone_updated: { en: "Shipping zone updated", ar: "تم تحديث منطقة شحن" },
+  shipping_zone_deleted: { en: "Shipping zone deleted", ar: "تم حذف منطقة شحن" },
+  pre_order_updated: { en: "Pre-order updated", ar: "تم تحديث حجز مسبق" },
+  controls_updated: { en: "Store controls updated", ar: "تم تحديث إعدادات المتجر" },
+};
+
+function activityActionLabel(action: string, language: "en" | "ar"): string {
+  const label = ACTIVITY_ACTION_LABELS[action];
+  if (label) return language === "ar" ? label.ar : label.en;
+  // Fallback: convert snake_case to Title Case
+  return action
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
 
 export function AdminOverview({
   user,
@@ -237,7 +280,7 @@ export function AdminOverview({
                 <div key={product.id} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="min-w-0">
                     <p className="truncate text-[11.5px] font-semibold text-ink/80">{language === "ar" ? product.titleAr || product.titleEn : product.titleEn}</p>
-                    <p className="text-[9.5px] text-muted">{product.category}</p>
+                    <p className="text-[9.5px] text-muted">{categoryLabel(product.category, language)}</p>
                   </div>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold ${product.stock === 0 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>
                     {t("admin.lowStockCount", { count: product.stock })}
@@ -259,7 +302,7 @@ export function AdminOverview({
                   <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-camel" aria-hidden />
                   <div className="min-w-0">
                     <p className="text-[10.5px] font-bold uppercase tracking-wide text-camel/80">
-                      {item.action.replaceAll("_", " ")}
+                      {activityActionLabel(item.action, language)}
                     </p>
                     <p className="line-clamp-2 text-[11px] leading-relaxed text-ink/65">{item.detail}</p>
                     <p className="mt-0.5 text-[9.5px] text-muted/70">

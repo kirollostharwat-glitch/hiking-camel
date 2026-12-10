@@ -1036,6 +1036,9 @@ export function getSettings(): StoreSettings {
     announcementTextEn: map.get("announcement_text_en") || "",
     announcementTextAr: map.get("announcement_text_ar") || "",
     announcementLink: map.get("announcement_link") || "",
+    announcementStyle: (map.get("announcement_style") as "bar" | "banner" | "minimal") || "bar",
+    announcementBgColor: map.get("announcement_bg_color") || "#4A6B3A",
+    announcementTextColor: map.get("announcement_text_color") || "#F5F0E1",
     promoCodeEnabled: (map.get("promo_code_enabled") ?? "0") === "1",
   };
 }

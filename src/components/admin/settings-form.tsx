@@ -73,6 +73,9 @@ export function SettingsForm({
     announcementTextEn: settings.announcementTextEn,
     announcementTextAr: settings.announcementTextAr,
     announcementLink: settings.announcementLink,
+    announcementStyle: settings.announcementStyle ?? "bar",
+    announcementBgColor: settings.announcementBgColor ?? "#4A6B3A",
+    announcementTextColor: settings.announcementTextColor ?? "#F5F0E1",
     promoCodeEnabled: settings.promoCodeEnabled,
   });
   const [controlForm, setControlForm] = useState<{
@@ -203,6 +206,9 @@ export function SettingsForm({
             announcementTextEn: form.announcementTextEn.trim(),
             announcementTextAr: form.announcementTextAr.trim(),
             announcementLink: form.announcementLink.trim(),
+            announcementStyle: form.announcementStyle,
+            announcementBgColor: form.announcementBgColor,
+            announcementTextColor: form.announcementTextColor,
             promoCodeEnabled: form.promoCodeEnabled,
           }),
         },
@@ -409,6 +415,28 @@ export function SettingsForm({
               <div><label htmlFor="announcementTextEn" className="field-label">{t("admin.announcementTextEn")}</label><textarea id="announcementTextEn" value={form.announcementTextEn} onChange={setField("announcementTextEn")} maxLength={300} rows={2} className="field-input" aria-invalid={Boolean(errors.announcementTextEn)} />{errors.announcementTextEn && <p className="field-error">{te(errors.announcementTextEn)}</p>}</div>
               <div><label htmlFor="announcementTextAr" className="field-label">{t("admin.announcementTextAr")}</label><textarea id="announcementTextAr" value={form.announcementTextAr} onChange={setField("announcementTextAr")} maxLength={300} rows={2} className="field-input" dir="rtl" aria-invalid={Boolean(errors.announcementTextAr)} />{errors.announcementTextAr && <p className="field-error">{te(errors.announcementTextAr)}</p>}</div>
               <div><label htmlFor="announcementLink" className="field-label">{t("admin.announcementLink")}</label><input id="announcementLink" type="url" value={form.announcementLink} onChange={setField("announcementLink")} maxLength={300} className="field-input" aria-invalid={Boolean(errors.announcementLink)} />{errors.announcementLink && <p className="field-error">{te(errors.announcementLink)}</p>}</div>
+              <div>
+                <label htmlFor="announcementStyle" className="field-label">{t("admin.announcementStyle")}</label>
+                <select id="announcementStyle" value={form.announcementStyle} onChange={setField("announcementStyle")} className="field-input">
+                  <option value="bar">{t("admin.announcementStyleBar")}</option>
+                  <option value="banner">{t("admin.announcementStyleBanner")}</option>
+                  <option value="minimal">{t("admin.announcementStyleMinimal")}</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="announcementBgColor" className="field-label">{t("admin.announcementBgColor")}</label>
+                <div className="flex items-center gap-2">
+                  <input id="announcementBgColor" type="color" value={form.announcementBgColor} onChange={setField("announcementBgColor")} className="h-10 w-12 rounded border border-olive/20 bg-white cursor-pointer" aria-label={t("admin.announcementBgColor")} />
+                  <input type="text" value={form.announcementBgColor} onChange={setField("announcementBgColor")} className="field-input flex-1 font-mono text-[11px]" placeholder="#4A6B3A" />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="announcementTextColor" className="field-label">{t("admin.announcementTextColor")}</label>
+                <div className="flex items-center gap-2">
+                  <input id="announcementTextColor" type="color" value={form.announcementTextColor} onChange={setField("announcementTextColor")} className="h-10 w-12 rounded border border-olive/20 bg-white cursor-pointer" aria-label={t("admin.announcementTextColor")} />
+                  <input type="text" value={form.announcementTextColor} onChange={setField("announcementTextColor")} className="field-input flex-1 font-mono text-[11px]" placeholder="#F5F0E1" />
+                </div>
+              </div>
             </div>
           </section>
 
@@ -527,14 +555,14 @@ export function SettingsForm({
               {/* Payment Method Toggles */}
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="rounded-xl border border-olive/12 bg-white/60 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
                         <CreditCard size={18} aria-hidden />
                       </span>
-                      <div>
-                        <h3 className="font-semibold text-ink">{t("admin.instapayEnabled")}</h3>
-                        <p className="text-[11px] text-muted">{t("admin.instapayEnabledDesc")}</p>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-ink truncate">{t("admin.instapayEnabled")}</h3>
+                        <p className="text-[11px] text-muted truncate">{t("admin.instapayEnabledDesc")}</p>
                       </div>
                     </div>
                     <button
@@ -542,7 +570,7 @@ export function SettingsForm({
                       role="switch"
                       aria-checked={controlForm.instapay_enabled}
                       onClick={() => setControlForm((c) => ({ ...c, instapay_enabled: !c.instapay_enabled }))}
-                      className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 text-[11.5px] font-semibold transition ${
+                      className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl border px-3 text-[11.5px] font-semibold transition ${
                         controlForm.instapay_enabled
                           ? "border-sky-300 bg-sky-50 text-sky-800"
                           : "border-olive/15 bg-white/60 text-muted"
@@ -551,20 +579,20 @@ export function SettingsForm({
                       <span className={`relative h-5 w-9 shrink-0 rounded-full transition ${controlForm.instapay_enabled ? "bg-sky-500" : "bg-stone-300"}`} aria-hidden>
                         <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${controlForm.instapay_enabled ? "start-[1.125rem]" : "start-0.5"}`} />
                       </span>
-                      {controlForm.instapay_enabled ? t("common.on") : t("common.off")}
+                      <span className="hidden sm:inline">{controlForm.instapay_enabled ? t("common.on") : t("common.off")}</span>
                     </button>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-olive/12 bg-white/60 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
                         <Landmark size={18} aria-hidden />
                       </span>
-                      <div>
-                        <h3 className="font-semibold text-ink">{t("admin.codEnabled")}</h3>
-                        <p className="text-[11px] text-muted">{t("admin.codEnabledDesc")}</p>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-ink truncate">{t("admin.codEnabled")}</h3>
+                        <p className="text-[11px] text-muted truncate">{t("admin.codEnabledDesc")}</p>
                       </div>
                     </div>
                     <button
@@ -572,7 +600,7 @@ export function SettingsForm({
                       role="switch"
                       aria-checked={controlForm.cod_enabled}
                       onClick={() => setControlForm((c) => ({ ...c, cod_enabled: !c.cod_enabled }))}
-                      className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 text-[11.5px] font-semibold transition ${
+                      className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl border px-3 text-[11.5px] font-semibold transition ${
                         controlForm.cod_enabled
                           ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                           : "border-olive/15 bg-white/60 text-muted"
@@ -581,7 +609,7 @@ export function SettingsForm({
                       <span className={`relative h-5 w-9 shrink-0 rounded-full transition ${controlForm.cod_enabled ? "bg-emerald-500" : "bg-stone-300"}`} aria-hidden>
                         <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${controlForm.cod_enabled ? "start-[1.125rem]" : "start-0.5"}`} />
                       </span>
-                      {controlForm.cod_enabled ? t("common.on") : t("common.off")}
+                      <span className="hidden sm:inline">{controlForm.cod_enabled ? t("common.on") : t("common.off")}</span>
                     </button>
                   </div>
                 </div>

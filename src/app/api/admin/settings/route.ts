@@ -38,6 +38,9 @@ export async function PATCH(request: Request) {
     saveSetting("announcement_text_en", data.announcementTextEn ?? "");
     saveSetting("announcement_text_ar", data.announcementTextAr ?? "");
     saveSetting("announcement_link", data.announcementLink ?? "");
+    saveSetting("announcement_style", data.announcementStyle ?? "bar");
+    saveSetting("announcement_bg_color", data.announcementBgColor ?? "#4A6B3A");
+    saveSetting("announcement_text_color", data.announcementTextColor ?? "#F5F0E1");
     saveSetting("promo_code_enabled", data.promoCodeEnabled ? "1" : "0");
 
     logActivity("settings_updated", "Payment and store settings updated", {

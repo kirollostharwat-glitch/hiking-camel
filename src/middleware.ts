@@ -1,9 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/constants";
 
-// Only checkout, order history and admin require an account. Browsing the
-// shop, cart and contact page is open to guests.
-const PROTECTED_PREFIXES = ["/checkout", "/orders", "/admin"];
+// Login-first: shop, cart, checkout, orders, contact, admin and root require an account.
+const PROTECTED_PREFIXES = ["/", "/shop", "/cart", "/checkout", "/orders", "/contact", "/admin"];
 
 /**
  * Lightweight login gate: bounces visitors without a session cookie to the
@@ -15,15 +14,20 @@ export function middleware(request: NextRequest) {
   const signedIn = request.cookies.has(SESSION_COOKIE);
 
   const isProtected = PROTECTED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    (prefix) => {
+      if (prefix === "/") return pathname === "/";
+      return pathname === prefix || pathname.startsWith(`${prefix}/`);
+    },
   );
   if (!isProtected || signedIn) return NextResponse.next();
 
   const login = new URL("/login", request.url);
-  login.searchParams.set("next", `${pathname}${search}`);
+  // For root path, redirect to shop after login
+  const nextPath = pathname === "/" ? "/shop" : `${pathname}${search}`;
+  login.searchParams.set("next", nextPath);
   return NextResponse.redirect(login);
 }
 
 export const config = {
-  matcher: ["/checkout/:path*", "/orders/:path*", "/admin/:path*"],
+  matcher: ["/", "/shop/:path*", "/cart/:path*", "/checkout/:path*", "/orders/:path*", "/contact/:path*", "/admin/:path*"],
 };

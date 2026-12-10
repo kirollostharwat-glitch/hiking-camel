@@ -24,6 +24,7 @@ import {
   type UploadResult,
 } from "@/lib/client-api";
 import { formatEGP, localizedTitle } from "@/lib/format";
+import { categoryLabel } from "@/lib/labels";
 import type { CategoryEntity, SessionUser } from "@/lib/types";
 
 type StatusFilter = "all" | "active" | "hidden";
@@ -296,7 +297,7 @@ export function CategoriesManager({
                   <div className="min-w-0">
                     <p className="font-medium text-ink truncate">{language === "ar" ? category.nameAr : category.nameEn}</p>
                     <p className="text-[11px] text-muted truncate">
-                      {t("common.slug")}: {category.slug} · {t("admin.sortOrder")}: {category.sortOrder}
+                      {categoryLabel(category.slug as import("@/lib/types").Category, language)} · {t("admin.sortOrder")}: {category.sortOrder}
                     </p>
                   </div>
                 </div>

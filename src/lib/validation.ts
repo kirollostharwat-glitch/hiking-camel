@@ -232,6 +232,9 @@ export const settingsSchema = z.object({
   announcementTextEn: z.string().max(300).optional().default(""),
   announcementTextAr: z.string().max(300).optional().default(""),
   announcementLink: z.string().max(300).optional().default(""),
+  announcementStyle: z.enum(["bar", "banner", "minimal"]).default("bar"),
+  announcementBgColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#4A6B3A"),
+  announcementTextColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#F5F0E1"),
   promoCodeEnabled: z.boolean().default(false),
 });
 

@@ -189,6 +189,9 @@ export interface StoreSettings {
   announcementTextEn: string;
   announcementTextAr: string;
   announcementLink: string;
+  announcementStyle: "bar" | "banner" | "minimal";
+  announcementBgColor: string;
+  announcementTextColor: string;
   promoCodeEnabled: boolean;
 }
 
