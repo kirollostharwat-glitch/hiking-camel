@@ -138,10 +138,9 @@ async function main() {
 
   const rootNoAuth = await request("/");
   check(
-    "GET / redirects anonymous visitors to /login",
-    [302, 303, 307, 308].includes(rootNoAuth.status) &&
-      (rootNoAuth.headers.get("location") || "").includes("/login"),
-    `${tag(rootNoAuth)} → ${rootNoAuth.headers.get("location")}`,
+    "GET / is public (home page) for anonymous visitors",
+    rootNoAuth.status === 200,
+    `${tag(rootNoAuth)}`,
   );
 
   const shopNoAuth = await request("/shop");

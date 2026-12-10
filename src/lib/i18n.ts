@@ -519,6 +519,8 @@ export const en = {
   "admin.lowStockEmpty": "Stock levels look healthy.",
   "admin.lowStockCount": "{count} left",
   "admin.paidRevenueNote": "Verified payments only. Cancelled orders excluded.",
+  "admin.liveConnected": "Live updates connected",
+  "admin.liveConnecting": "Connecting…",
 
   "admin.productsTitle": "Products",
   "admin.productsSub": "Add, edit and publish the gear that appears in the store.",
@@ -1361,6 +1363,8 @@ export const ar: Record<TranslationKey, string> = {
   "admin.lowStockEmpty": "مستويات المخزون كويسة.",
   "admin.lowStockCount": "فاضل {count}",
   "admin.paidRevenueNote": "الدفعات المؤكدة فقط. الطلبات الملغية غير محسوبة.",
+  "admin.liveConnected": "التحديثات المباشرة متصلة",
+  "admin.liveConnecting": "جاري الاتصال…",
 
   "admin.productsTitle": "المنتجات",
   "admin.productsSub": "ضيف وعدّل وانشر العتاد اللي يظهر في المتجر.",

@@ -404,6 +404,8 @@ admin.lowStockTitle
 admin.lowStockEmpty
 admin.lowStockCount
 admin.paidRevenueNote
+admin.liveConnected
+admin.liveConnecting
 admin.productsTitle
 admin.productsSub
 admin.newProduct

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -18,6 +19,8 @@ import {
   ShoppingBag,
   Sparkles,
   Users,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import { PaymentBadge, StatusBadge } from "@/components/ui/status-badge";
 import { useI18n } from "@/components/providers/language-provider";
@@ -25,6 +28,7 @@ import { formatDateShort, formatEGP } from "@/lib/format";
 import { categoryLabel } from "@/lib/labels";
 import type { DashboardStats } from "@/lib/repo";
 import type { OrderListItem, Product, SessionUser } from "@/lib/types";
+import { useAdminEvents, type AdminStats } from "@/hooks/useAdminEvents";
 
 export type Integrations = {
   email: boolean;
@@ -87,7 +91,7 @@ function activityActionLabel(action: string, language: "en" | "ar"): string {
 
 export function AdminOverview({
   user,
-  stats,
+  stats: initialStats,
   recentOrders,
   lowStock,
   activity,
@@ -104,6 +108,21 @@ export function AdminOverview({
 }) {
   const { t, language } = useI18n();
   const firstName = user.name.split(" ")[0] || user.name;
+  const { stats: liveStats, connected } = useAdminEvents(true);
+  const [stats, setStats] = useState<DashboardStats>(initialStats);
+
+  // Merge live stats with initial stats
+  useEffect(() => {
+    setStats((prev) => ({
+      ...prev,
+      ordersTotal: liveStats.totalOrders ?? prev.ordersTotal,
+      ordersToday: liveStats.totalOrders > 0 ? liveStats.totalOrders - (prev.ordersTotal - prev.ordersToday) : prev.ordersToday,
+      awaitingPayment: liveStats.pendingOrders ?? prev.awaitingPayment,
+      revenueCents: liveStats.totalRevenue ?? prev.revenueCents,
+      lowStock: liveStats.lowStockCount ?? prev.lowStock,
+      usersTotal: liveStats.newCustomers > 0 ? prev.usersTotal + liveStats.newCustomers : prev.usersTotal,
+    }));
+  }, [liveStats]);
 
   const cards = [
     { label: t("admin.statOrders"), value: String(stats.ordersTotal), icon: ShoppingBag, tone: "bg-olive/10 text-olive" },
@@ -124,10 +143,16 @@ export function AdminOverview({
           </h1>
           <p className="mt-1 text-[12.5px] text-muted">{t("admin.overviewSub")}</p>
         </div>
-        <Link href="/admin/products" className="btn-primary min-h-10 px-4 text-[12px]">
-          <Plus size={15} aria-hidden />
-          {t("admin.addProduct")}
-        </Link>
+        <div className="flex items-center gap-3">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${connected ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+            {connected ? <Wifi size={10} aria-hidden /> : <WifiOff size={10} aria-hidden />}
+            {connected ? t("admin.liveConnected") : t("admin.liveConnecting")}
+          </span>
+          <Link href="/admin/products" className="btn-primary min-h-10 px-4 text-[12px]">
+            <Plus size={15} aria-hidden />
+            {t("admin.addProduct")}
+          </Link>
+        </div>
       </header>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -95,9 +95,23 @@ export function OrdersManager({
   const [deleteTarget, setDeleteTarget] = useState<Order | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Refs for edit modal auto-focus
+  const customerNameInputRef = useRef<HTMLInputElement>(null);
+  const editFormRef = useRef<HTMLFormElement>(null);
+
   useEffect(() => {
     setVisible(20);
   }, [query, status, payment]);
+
+  // Auto-focus first field when edit modal opens
+  useEffect(() => {
+    if (editTarget && customerNameInputRef.current) {
+      // Small timeout to ensure modal is rendered
+      setTimeout(() => {
+        customerNameInputRef.current?.focus();
+      }, 50);
+    }
+  }, [editTarget]);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -869,7 +883,7 @@ export function OrdersManager({
         }
       >
         {editTarget ? (
-          <form onSubmit={(e) => { e.preventDefault(); runEditOrder(editTarget); }} noValidate className="space-y-4">
+          <form onSubmit={(e) => { e.preventDefault(); runEditOrder(editTarget); }} noValidate className="space-y-4" ref={editFormRef}>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="edit-customerName" className="field-label">
@@ -877,11 +891,13 @@ export function OrdersManager({
                 </label>
                 <input
                   id="edit-customerName"
+                  ref={customerNameInputRef}
                   value={editForm.customerName ?? ""}
                   onChange={(e) => setEditForm((c) => ({ ...c, customerName: e.target.value }))}
                   maxLength={120}
                   className="field-input"
                   aria-invalid={Boolean(editErrors.customerName)}
+                  autoFocus
                 />
                 {editErrors.customerName ? <p className="field-error">{te(editErrors.customerName)}</p> : null}
               </div>
