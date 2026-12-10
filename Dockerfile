@@ -20,8 +20,8 @@ RUN npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 
-# Runtime dependencies: sqlite3, dumb-init for signal handling
-RUN apk add --no-cache sqlite-libs dumb-init tzdata
+# Runtime dependencies: sqlite3, dumb-init for signal handling, su-exec to drop privileges
+RUN apk add --no-cache sqlite-libs dumb-init tzdata su-exec
 
 # Create non-root user
 RUN addgroup -g 1001 -S nodejs && \
@@ -37,7 +37,10 @@ COPY --from=builder --chown=nextjs:nodejs /app/node_modules ./node_modules
 RUN mkdir -p /app/data /app/storage /app/backups && \
     chown -R nextjs:nodejs /app/data /app/storage /app/backups
 
-USER nextjs
+# Entrypoint repairs volume permissions (Railway mounts volumes as root)
+# and then drops privileges to the nextjs user.
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 3000
 
@@ -46,5 +49,5 @@ ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
 # Use dumb-init to handle signals properly
-ENTRYPOINT ["dumb-init", "--"]
+ENTRYPOINT ["dumb-init", "--", "docker-entrypoint.sh"]
 CMD ["node", "server.js"]
