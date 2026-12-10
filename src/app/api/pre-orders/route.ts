@@ -5,6 +5,8 @@ import { logActivity } from "@/lib/db";
 import { sendPreOrderAdminEmail } from "@/lib/email-templates";
 import { createPreOrder, getProduct, getSettings, listPreOrdersByUser } from "@/lib/repo";
 import {
+  ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -29,6 +31,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const user = await requireApiUser();
     enforceRateLimit("preorder", request, RATE_LIMITS.preorder, user.id);
 

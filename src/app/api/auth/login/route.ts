@@ -9,6 +9,7 @@ import { RATE_LIMITS } from "@/lib/constants";
 import { getUserByEmail, updateUserLanguage } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -22,6 +23,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
 
     const body = await parseJson<unknown>(request);
     const data = validate(loginSchema, body);

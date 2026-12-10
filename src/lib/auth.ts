@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import type { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
+import { createHash } from "node:crypto";
 import {
   LANGUAGE_COOKIE,
   SESSION_COOKIE,
@@ -13,8 +14,6 @@ import { getUserById, getAdminUserByEmail } from "./repo";
 import { ApiError, getAppOrigin } from "./security";
 import type { AdminRole, DbUser, Language, SessionUser } from "./types";
 
-const DUMMY_HASH = "$2b$12$C6UzMDM.H6dfI/f/IKcEe.4S5n9nO6E5N5b7u8jR4bJf6Y2h7Y8u6";
-
 function getSecretKey(): Uint8Array {
   const secret = process.env.AUTH_SECRET;
   if (!secret || secret.length < 32) {
@@ -23,6 +22,17 @@ function getSecretKey(): Uint8Array {
     );
   }
   return new TextEncoder().encode(secret);
+}
+
+/**
+ * Generate a stable dummy hash for timing-safe password verification
+ * when the user doesn't have a password (Google-only accounts).
+ * This is computed once per process from the AUTH_SECRET to avoid
+ * a hardcoded constant.
+ */
+function getDummyHash(): string {
+  const secret = process.env.AUTH_SECRET ?? "fallback-dummy-secret-change-me";
+  return createHash("sha256").update(secret + "|dummy-password-hash").digest("hex").slice(0, 53);
 }
 
 export function shouldUseSecureCookies(): boolean {
@@ -47,7 +57,7 @@ export function sessionCookieOptions(maxAge = SESSION_DAYS * 24 * 60 * 60) {
     name: SESSION_COOKIE,
     httpOnly: true,
     secure: shouldUseSecureCookies(),
-    sameSite: "lax" as const,
+    sameSite: "strict" as const,
     path: "/",
     maxAge,
   };
@@ -56,9 +66,9 @@ export function sessionCookieOptions(maxAge = SESSION_DAYS * 24 * 60 * 60) {
 export function languageCookieOptions(maxAge = 365 * 24 * 60 * 60) {
   return {
     name: LANGUAGE_COOKIE,
-    httpOnly: false,
+    httpOnly: true,
     secure: shouldUseSecureCookies(),
-    sameSite: "lax" as const,
+    sameSite: "strict" as const,
     path: "/",
     maxAge,
   };
@@ -166,8 +176,8 @@ export async function requirePageAdmin(): Promise<SessionUser> {
 
 export async function verifyPassword(password: string, hash: string | null): Promise<boolean> {
   if (!hash) {
-    // Equalise timing for Google-only accounts.
-    await bcrypt.compare(password, DUMMY_HASH);
+    // Equalise timing for Google-only accounts using a dynamic dummy hash.
+    await bcrypt.compare(password, getDummyHash());
     return false;
   }
   try {

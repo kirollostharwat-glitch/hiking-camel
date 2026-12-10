@@ -5,6 +5,8 @@ import { logActivity } from "@/lib/db";
 import { sendPreOrderStatusEmail } from "@/lib/email-templates";
 import { getPreOrderById, getSettings, listPreOrders, updatePreOrderStatus } from "@/lib/repo";
 import {
+  ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -33,6 +35,7 @@ export async function PATCH(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     const { id } = await context.params;
     enforceRateLimit("admin-preorder", request, RATE_LIMITS.adminMutation, admin.id);

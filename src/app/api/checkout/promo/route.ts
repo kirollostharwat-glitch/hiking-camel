@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getSettings, getPromoCodeByCode, listProducts } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
+  assertSameOrigin,
   errorResponse,
   parseJson,
 } from "@/lib/security";
@@ -11,6 +13,8 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
+    assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const body = await parseJson<unknown>(request);
     const { code, subtotal, language } = body as {
       code?: string;

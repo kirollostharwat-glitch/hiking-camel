@@ -10,6 +10,7 @@ import {
 } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -27,6 +28,7 @@ export async function PATCH(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiOwner();
     const { id } = await context.params;
     enforceRateLimit("admin-team", request, RATE_LIMITS.adminMutation, admin.id);
@@ -75,6 +77,7 @@ export async function DELETE(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiOwner();
     const { id } = await context.params;
     enforceRateLimit("admin-team", request, RATE_LIMITS.adminMutation, admin.id);
@@ -108,6 +111,7 @@ export async function POST(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiOwner();
     const { id } = await context.params;
     enforceRateLimit("admin-team-revoke", request, RATE_LIMITS.adminMutation, admin.id);

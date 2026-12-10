@@ -5,25 +5,23 @@ import { logActivity } from "@/lib/db";
 import { saveProductImage } from "@/lib/storage";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
+  BODY_SIZE_LIMITS,
 } from "@/lib/security";
 
 export const runtime = "nodejs";
 
-const MAX_FORM_BYTES = 6 * 1024 * 1024;
+const MAX_FORM_BYTES = BODY_SIZE_LIMITS.form;
 
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "form");
     const admin = await requireApiAdmin();
     enforceRateLimit("upload", request, RATE_LIMITS.upload, admin.id);
-
-    const contentLength = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > MAX_FORM_BYTES) {
-      throw new ApiError(413, "validation.fileSize");
-    }
 
     let form: FormData;
     try {

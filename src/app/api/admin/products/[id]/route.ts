@@ -5,11 +5,12 @@ import { logActivity } from "@/lib/db";
 import { deleteProduct, getProduct, updateProduct } from "@/lib/repo";
 import { removeProductFromSheet, syncProductToSheet } from "@/lib/sheets";
 import {
+  ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
   parseJson,
-  ApiError,
 } from "@/lib/security";
 import { productSchema, validate, type ProductInput } from "@/lib/validation";
 import type { Category } from "@/lib/types";
@@ -53,6 +54,7 @@ export async function PATCH(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     const { id } = await context.params;
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
@@ -84,6 +86,7 @@ export async function DELETE(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     const { id } = await context.params;
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);

@@ -7,6 +7,7 @@ import { getOrderById, getSettings } from "@/lib/repo";
 import { syncOrderToSheet } from "@/lib/sheets";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -24,6 +25,7 @@ export async function DELETE(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     const { id } = await context.params;
     enforceRateLimit("admin-order", request, RATE_LIMITS.adminMutation, admin.id);
@@ -47,6 +49,7 @@ export async function PATCH(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const { id } = await context.params;
     const body = await parseJson<unknown>(request);
     const data = validate(adminOrderActionSchema, body);

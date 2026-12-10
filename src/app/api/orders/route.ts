@@ -8,21 +8,24 @@ import { syncOrderToSheet } from "@/lib/sheets";
 import { deleteStoredFile, saveReceipt } from "@/lib/storage";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
+  BODY_SIZE_LIMITS,
 } from "@/lib/security";
 import { orderFieldsSchema, validate } from "@/lib/validation";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const MAX_FORM_BYTES = 8 * 1024 * 1024;
+const MAX_FORM_BYTES = BODY_SIZE_LIMITS.form;
 
 export async function POST(request: Request) {
   let savedReceiptPath: string | null = null;
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "form");
     const user = await requireApiUser();
     enforceRateLimit("order", request, RATE_LIMITS.order, user.id);
 
@@ -31,11 +34,6 @@ export async function POST(request: Request) {
     const controlsMap = new Map(controls.map((c) => [c.key, c.value]));
     if (controlsMap.get("maintenance_mode") === "1") {
       throw new ApiError(409, "checkout.maintenanceMode");
-    }
-
-    const contentLength = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > MAX_FORM_BYTES) {
-      throw new ApiError(413, "validation.fileSize");
     }
 
     let form: FormData;

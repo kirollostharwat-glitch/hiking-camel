@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { attachLanguageCookie, requireApiUser } from "@/lib/auth";
 import { updateUserLanguage } from "@/lib/repo";
 import {
+  ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   errorResponse,
   enforceRateLimit,
@@ -15,6 +17,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const user = await requireApiUser();
     enforceRateLimit("preferences", request, RATE_LIMITS.adminMutation, user.id);
     const body = await parseJson<unknown>(request);

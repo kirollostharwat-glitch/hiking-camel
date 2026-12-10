@@ -8,6 +8,7 @@ import {
 } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -32,6 +33,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiOwner();
     enforceRateLimit("admin-team", request, RATE_LIMITS.adminMutation, admin.id);
 

@@ -5,6 +5,7 @@ import { logActivityWithContext } from "@/lib/repo";
 import { getAllStoreControls, setStoreControl } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -36,6 +37,7 @@ export async function GET() {
 export async function PATCH(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiManagerOrOwner();
     enforceRateLimit("admin-controls", request, RATE_LIMITS.adminMutation, admin.id);
 

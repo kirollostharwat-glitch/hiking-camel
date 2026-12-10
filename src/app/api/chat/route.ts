@@ -5,6 +5,7 @@ import { respondToChat } from "@/lib/ai";
 import { getSettings } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -18,6 +19,7 @@ export const maxDuration = 30;
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const user = await getSessionUser();
     enforceRateLimit("chat", request, RATE_LIMITS.chat, user?.id);
 

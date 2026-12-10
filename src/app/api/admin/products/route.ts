@@ -6,6 +6,7 @@ import { createProduct, listProducts } from "@/lib/repo";
 import { syncProductToSheet } from "@/lib/sheets";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -73,6 +74,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 

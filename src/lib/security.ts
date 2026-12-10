@@ -86,11 +86,34 @@ export function spreadsheetSafe(value: string | number | null | undefined): stri
 
 /* ── Request context ────────────────────────────────────────────────────── */
 
+const TRUSTED_PROXY_HEADER = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase() ?? "x-forwarded-for";
+
+/**
+ * Extract client IP with optional trusted proxy support.
+ * When running behind a known reverse proxy (e.g., Railway, Vercel, Cloudflare),
+ * set TRUSTED_PROXY_HEADER to the header name the proxy uses (e.g., "cf-connecting-ip",
+ * "x-vercel-forwarded-for", "x-forwarded-for").
+ * The header value is split by comma and the first (leftmost) IP is used.
+ */
 export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const realIp = request.headers.get("x-real-ip");
-  const raw = forwarded?.split(",")[0]?.trim() || realIp?.trim() || "local";
-  return raw.slice(0, 100);
+  const headerName = TRUSTED_PROXY_HEADER;
+  const headerValue = request.headers.get(headerName);
+  if (headerValue) {
+    const ip = headerValue.split(",")[0]?.trim();
+    if (ip && isValidIp(ip)) return ip.slice(0, 45);
+  }
+  // Fallback: use x-real-ip if present
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp && isValidIp(realIp)) return realIp.slice(0, 45);
+  // Last resort: connection remote address (not available in Next.js, return "local")
+  return "local";
+}
+
+function isValidIp(ip: string): boolean {
+  // Basic IPv4/IPv6 validation
+  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+  const ipv6Regex = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$|^::1$|^::$/;
+  return ipv4Regex.test(ip) || ipv6Regex.test(ip) || ip === "local";
 }
 
 export function getAppOrigin(): string {
@@ -106,7 +129,7 @@ export function getAppUrl(): string {
 }
 
 /**
- * Defense-in-depth CSRF check. SameSite=Lax cookies already protect auth
+ * Defense-in-depth CSRF check. SameSite=Strict cookies already protect auth
  * mutations; this rejects any request whose Origin points to another site.
  */
 export function assertSameOrigin(request: Request): void {
@@ -200,4 +223,21 @@ export function safeNextPath(value: string | null | undefined, fallback: string)
   if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
   if (value.startsWith("/api")) return fallback;
   return value.slice(0, 300);
+}
+
+/* ── Request body size limit helper ─────────────────────────────────────── */
+
+export const BODY_SIZE_LIMITS = {
+  json: 100 * 1024, // 100 KB for JSON APIs
+  form: 8 * 1024 * 1024, // 8 MB for multipart forms (file uploads)
+} as const;
+
+export function assertBodySizeLimit(request: Request, limitKey: keyof typeof BODY_SIZE_LIMITS): void {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength) {
+    const size = Number(contentLength);
+    if (Number.isFinite(size) && size > BODY_SIZE_LIMITS[limitKey]) {
+      throw new ApiError(413, "validation.fileSize");
+    }
+  }
 }

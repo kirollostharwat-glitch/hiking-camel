@@ -4,6 +4,7 @@ import { RATE_LIMITS } from "@/lib/constants";
 import { listPromoCodes, createPromoCode } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -26,6 +27,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 

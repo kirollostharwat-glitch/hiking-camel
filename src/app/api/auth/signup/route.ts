@@ -10,7 +10,7 @@ import { RATE_LIMITS } from "@/lib/constants";
 import { logActivity } from "@/lib/db";
 import { createUser, getUserByEmail, getSettings, updateUserLanguage } from "@/lib/repo";
 import { syncUserToSheet } from "@/lib/sheets";
-import { ApiError, assertSameOrigin, enforceRateLimit, errorResponse, parseJson } from "@/lib/security";
+import { ApiError, assertBodySizeLimit, assertSameOrigin, enforceRateLimit, errorResponse, parseJson } from "@/lib/security";
 import { signupSchema, validate } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -18,6 +18,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     enforceRateLimit("signup", request, RATE_LIMITS.signup);
 
     const body = await parseJson<unknown>(request);

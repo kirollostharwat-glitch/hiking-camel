@@ -4,6 +4,8 @@ import { RATE_LIMITS } from "@/lib/constants";
 import { logActivity } from "@/lib/db";
 import { getSettings, saveSetting } from "@/lib/repo";
 import {
+  ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -16,6 +18,7 @@ export const runtime = "nodejs";
 export async function PATCH(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     enforceRateLimit("admin-settings", request, RATE_LIMITS.adminMutation, admin.id);
 

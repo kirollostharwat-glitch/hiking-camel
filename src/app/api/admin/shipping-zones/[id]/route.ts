@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/db";
 import { deleteShippingZone, getShippingZone, updateShippingZone } from "@/lib/repo";
 import {
   ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -20,6 +21,7 @@ export async function PATCH(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     const { id } = await context.params;
     enforceRateLimit("admin-shipping-zone", request, RATE_LIMITS.adminMutation, admin.id);
@@ -58,6 +60,7 @@ export async function DELETE(
 ) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const admin = await requireApiAdmin();
     const { id } = await context.params;
     enforceRateLimit("admin-shipping-zone", request, RATE_LIMITS.adminMutation, admin.id);

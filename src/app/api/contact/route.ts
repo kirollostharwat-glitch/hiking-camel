@@ -5,6 +5,8 @@ import { logActivity } from "@/lib/db";
 import { sendContactEmail } from "@/lib/email-templates";
 import { createContactMessage, getSettings, markContactEmailSent } from "@/lib/repo";
 import {
+  ApiError,
+  assertBodySizeLimit,
   assertSameOrigin,
   enforceRateLimit,
   errorResponse,
@@ -17,6 +19,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
+    assertBodySizeLimit(request, "json");
     const user = await getSessionUser();
     enforceRateLimit("contact", request, RATE_LIMITS.contact, user?.id);
 
