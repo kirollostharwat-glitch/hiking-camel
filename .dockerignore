@@ -1,0 +1,69 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build outputs
+.next
+out
+build
+dist
+
+# Environment files (use .env on server, not baked into image)
+.env
+.env.local
+.env.production.local
+.env.development.local
+
+# IDE / Editor
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Testing
+coverage
+.nyc_output
+
+# Misc
+*.tsbuildinfo
+.eslintcache
+*.pem
+
+# Git
+.git
+.gitignore
+
+# Database & storage (mounted as volumes, not in image)
+data/
+storage/
+backups/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Documentation
+README.md
+DEPLOY_REMOTE.md
+CHANGELOG.md
+
+# Scripts (not needed in production image)
+scripts/
+!scripts/hash-password.mjs
+
+# Cloudflare Tunnel config (separate)
+cloudflared/
+*.json
+config.yml

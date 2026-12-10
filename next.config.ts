@@ -60,6 +60,7 @@ const csp = buildCSP();
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  output: "standalone",
   serverExternalPackages: ["node:sqlite", "exceljs", "nodemailer"],
   images: {
     unoptimized: true,

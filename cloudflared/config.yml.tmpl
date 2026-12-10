@@ -1,0 +1,37 @@
+# Cloudflare Tunnel Configuration Template
+# Copy to ~/.cloudflared/config.yml and fill in TUNNEL_ID and credentials-file path
+# Run: cloudflared tunnel create hiking-camel
+# Then: cloudflared tunnel route dns hiking-camel yourdomain.com
+
+tunnel: <TUNNEL_ID>          # Replace with output from `cloudflared tunnel create`
+credentials-file: /home/<USER>/.cloudflared/<TUNNEL_ID>.json  # Path to credentials file
+
+# Ingress rules - order matters! First match wins.
+ingress:
+  # Main application
+  - hostname: <YOUR_DOMAIN>           # e.g., hikingcamel.yourdomain.com
+    service: http://localhost:3000
+    originRequest:
+      # Timeouts (match your app's maxDuration)
+      connectTimeout: 30s
+      tcpKeepAlive: 30s
+      noTLSVerify: true               # Tunnel to localhost HTTP
+      # Optional: pass real client IP to app
+      proxyHeaders:
+        x-forwarded-for: true
+        x-real-ip: true
+
+  # Optional: Admin subdomain with Access policy (configure in Cloudflare Dashboard)
+  # - hostname: admin.<YOUR_DOMAIN>
+  #   service: http://localhost:3000
+  #   originRequest:
+  #     proxyHeaders:
+  #       x-forwarded-for: true
+  #       x-real-ip: true
+
+  # Catch-all: return 404 for unmatched hostnames
+  - service: http_status:404
+
+# Optional: Warp routing for private networks (not needed for single VPS)
+# warp-routing:
+#   enabled: false
