@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    const db = getDb();
+    const db = await getDb();
     // Simple query to verify DB connectivity
     db.prepare("SELECT 1").get();
 

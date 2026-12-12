@@ -124,7 +124,7 @@ export function OrdersManager({
         order.customerName,
         order.phone,
         order.userEmail ?? "",
-        order.items.map((item) => `${item.titleEn} ${item.titleAr}`).join(" "),
+        order.items?.map((item) => `${item.titleEn} ${item.titleAr}`).join(" ") ?? "",
       ]
         .join(" ")
         .toLowerCase()
@@ -265,7 +265,7 @@ export function OrdersManager({
       address: order.address,
       notes: order.notes ?? "",
       adminNote: order.adminNote ?? "",
-      items: order.items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+      items: order.items?.map((item) => ({ productId: item.productId, quantity: item.quantity })) ?? [],
       fulfillmentMethod: order.fulfillmentMethod,
       shippingZoneId: order.shippingZoneId,
       paymentMethod: order.paymentMethod,
@@ -279,7 +279,7 @@ export function OrdersManager({
     try {
       const res = await fetch("/api/admin/products?list=1", { credentials: "same-origin" });
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json() as { products: Array<{ id: string; titleEn: string; titleAr: string; priceCents: number; stock: number }> };
         setProducts(data.products);
       }
     } catch {}
@@ -491,7 +491,7 @@ export function OrdersManager({
                     </div>
 
                     <ul className="mt-3 divide-y divide-olive/8 rounded-xl border border-olive/10 bg-white/60">
-                      {order.items.map((item) => (
+                      {order.items?.map((item) => (
                         <li key={item.id} className="flex items-center gap-2.5 px-2.5 py-2">
                           <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-olive/10 bg-sand/40">
                             <Image

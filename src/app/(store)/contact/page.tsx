@@ -7,10 +7,11 @@ export const metadata: Metadata = { title: "Contact" };
 
 export default async function ContactPage() {
   const session = await getSessionUser();
-  const user = session ? getUserById(session.id) : null;
+  const user = session ? await getUserById(session.id) : null;
+  const settings = await getSettings();
   return (
     <ContactForm
-      settings={getSettings()}
+      settings={settings}
       defaults={{
         name: user?.name ?? session?.name ?? "",
         email: user?.email ?? session?.email ?? "",

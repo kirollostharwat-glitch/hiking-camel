@@ -31,12 +31,12 @@ export async function PATCH(
     const body = await parseJson<unknown>(request);
     const data = validate(promoCodeSchema, body);
 
-    const updated = updatePromoCode(id, {
+    const updated = await updatePromoCode(id, {
       code: data.code,
       discountType: data.discountType,
       discountValue: data.discountValue,
       isActive: data.isActive,
-      expiresAt: data.expiresAt,
+      expiresAt: data.expiresAt ?? null,
       maxUses: data.maxUses,
     });
 

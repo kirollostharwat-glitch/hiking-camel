@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { RATE_LIMITS } from "@/lib/constants";
 import { listPromoCodes, createPromoCode } from "@/lib/repo";
+import { now } from "@/lib/db";
 import {
   ApiError,
   assertBodySizeLimit,
@@ -17,7 +18,7 @@ export const runtime = "nodejs";
 export async function GET() {
   try {
     await requireApiAdmin();
-    const promoCodes = listPromoCodes({ activeOnly: false });
+    const promoCodes = await listPromoCodes();
     return NextResponse.json({ promoCodes }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -34,13 +35,13 @@ export async function POST(request: Request) {
     const body = await parseJson<unknown>(request);
     const data = validate(promoCodeSchema, body);
 
-    const promoCode = createPromoCode({
+    const promoCode = await createPromoCode({
       code: data.code,
       discountType: data.discountType,
       discountValue: data.discountValue,
       isActive: data.isActive,
-      expiresAt: data.expiresAt,
-      maxUses: data.maxUses,
+      expiresAt: data.expiresAt ?? null,
+      maxUses: data.maxUses ?? null,
     });
 
     return NextResponse.json({ ok: true, promoCode }, { status: 201, headers: { "Cache-Control": "no-store" } });

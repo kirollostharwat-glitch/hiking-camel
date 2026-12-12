@@ -25,13 +25,13 @@ export async function PATCH(
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 
     const { id } = await context.params;
-    const category = getCategory(id);
+    const category = await getCategory(id);
     if (!category) throw new ApiError(404, "errors.notFound");
 
     const body = await parseJson<unknown>(request);
     const data = validate(categorySchema, body);
 
-    const updated = updateCategory(id, {
+    const updated = await updateCategory(id, {
       slug: data.slug,
       nameEn: data.nameEn,
       nameAr: data.nameAr,
@@ -60,19 +60,18 @@ export async function DELETE(
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 
     const { id } = await context.params;
-    const category = getCategory(id);
+    const category = await getCategory(id);
     if (!category) throw new ApiError(404, "errors.notFound");
 
     // Check if category has products
-    const productCount = getProductCountByCategory(category.slug);
+    const productCount = await getProductCountByCategory(category.slug);
     if (productCount > 0) {
       throw new ApiError(400, "admin.categoryHasProducts", {
         fields: { category: `Cannot delete: ${productCount} product(s) use this category` },
       });
     }
 
-    const deleted = deleteCategory(id);
-    if (!deleted) throw new ApiError(404, "errors.notFound");
+    await deleteCategory(id);
 
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

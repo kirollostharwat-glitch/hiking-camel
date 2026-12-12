@@ -173,6 +173,7 @@ const imageUrlSchema = z
 
 export const productSchema = z
   .object({
+    id: z.string().uuid().optional(),
     titleEn: requiredString(120).or(z.literal("")),
     titleAr: requiredString(120).or(z.literal("")),
     descriptionEn: optionalString(3000),

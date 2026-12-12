@@ -23,7 +23,7 @@ export const runtime = "nodejs";
 export async function GET() {
   try {
     const admin = await requireApiOwner();
-    const users = listAdminUsers();
+    const users = await listAdminUsers();
     return NextResponse.json({ users }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -41,11 +41,11 @@ export async function POST(request: Request) {
     const data = validate(adminTeamCreateSchema, body);
 
     // Check if email already exists
-    const existing = listAdminUsers().find((u) => u.email === data.email.toLowerCase());
+    const existing = (await listAdminUsers()).find((u) => u.email === data.email.toLowerCase());
     if (existing) throw new ApiError(400, "errors.emailInUse");
 
     const passwordHash = await hashPassword(data.password);
-    const newUser = createAdminUser({
+    const newUser = await createAdminUser({
       email: data.email,
       name: data.name,
       passwordHash,
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
     logActivityWithContext(
       "team_member_created",
       `Created ${data.role} account: ${data.email}`,
-      { id: admin.id, email: admin.email, role: "owner" },
+      admin.email,
       getClientIp(request),
     );
 

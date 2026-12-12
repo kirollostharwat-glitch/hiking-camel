@@ -1,1484 +1,1701 @@
-import fs from "node:fs";
-import { getDb, getBackupDir, now } from "./db";
-import type {
-  AdminRole,
-  AdminUser,
-  BackupSnapshot,
-  Category,
-  CategoryEntity,
-  DbUser,
-  DiscountType,
-  Expense,
-  FulfillmentMethod,
-  Language,
-  Order,
-  OrderItem,
-  OrderListItem,
-  OrderStatus,
-  PasswordResetToken,
-  PaymentMethod,
-  PaymentStatus,
-  PreOrder,
-  PreOrderStatus,
-  PromoCode,
-  Product,
-  Role,
-  ShippingZone,
-  StoreControl,
-  StoreSettings,
-  User,
-} from "./types";
+import { getDb, DatabaseSync } from "./db";
+import type { Product, Order, OrderListItem, User, SessionUser, CategoryEntity, CategorySlug, StoreSettings, StoreControl, DashboardStats, PromoCode, OrderItem, OrderStatus, PaymentStatus } from "./types";
+import { formatEGP, localizedTitle } from "./format";
+import { now } from "./db";
+import { v4 as uuidv4 } from "uuid";
 
-type Row = Record<string, unknown>;
+/**
+ * Repository layer — all database queries for Cloudflare D1.
+ * All functions are async and work with Cloudflare D1 Database.
+ */
 
-const str = (value: unknown): string => (typeof value === "string" ? value : "");
-const nullableStr = (value: unknown): string | null =>
-  typeof value === "string" && value.length > 0 ? value : null;
-const int = (value: unknown): number => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-const bool = (value: unknown): boolean => int(value) === 1;
+// ===================== Type Helpers =====================
 
-function mapUser(row: Row): User {
+function mapRowToProduct(row: Record<string, unknown>): Product {
   return {
-    id: str(row.id),
-    email: str(row.email),
-    name: str(row.name),
-    phone: nullableStr(row.phone),
-    role: str(row.role) as Role,
-    language: (str(row.language) || "en") as Language,
-    provider: (str(row.provider) || "credentials") as "credentials" | "google",
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
+    id: row.id as string,
+    slug: row.slug as string,
+    titleEn: row.title_en as string,
+    titleAr: row.title_ar as string,
+    descriptionEn: (row.description_en as string) ?? "",
+    descriptionAr: (row.description_ar as string) ?? "",
+    priceCents: row.price_cents as number,
+    originalPriceCents: row.original_price_cents as number | null,
+    discountPriceCents: row.discount_price_cents as number | null,
+    stock: row.stock as number,
+    lowStockThreshold: row.low_stock_threshold as number | null,
+    category: row.category_id as CategorySlug,
+    imageUrl: (row.image_url as string) ?? "",
+    active: Boolean(row.active),
+    preorderEnabled: Boolean(row.preorder_enabled),
+    specWeightEn: (row.spec_weight_en as string) ?? "",
+    specWeightAr: (row.spec_weight_ar as string) ?? "",
+    specCapacityEn: (row.spec_capacity_en as string) ?? "",
+    specCapacityAr: (row.spec_capacity_ar as string) ?? "",
+    specWaterproofEn: (row.spec_waterproof_en as string) ?? "",
+    specWaterproofAr: (row.spec_waterproof_ar as string) ?? "",
+    specMaterialEn: (row.spec_material_en as string) ?? "",
+    specMaterialAr: (row.spec_material_ar as string) ?? "",
+    specSizeNotesEn: (row.spec_size_notes_en as string) ?? "",
+    specSizeNotesAr: (row.spec_size_notes_ar as string) ?? "",
+    discountType: row.discount_type as "none" | "fixed" | "percent",
+    discountValue: row.discount_value as number,
+    discountStartsAt: row.discount_starts_at as string | null,
+    discountEndsAt: row.discount_ends_at as string | null,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
   };
 }
 
-function mapDbUser(row: Row): DbUser {
+function mapRowToCategory(row: Record<string, unknown>): CategoryEntity {
   return {
-    ...mapUser(row),
-    passwordHash: nullableStr(row.password_hash),
-    sessionVersion: int(row.session_version),
+    id: row.id as string,
+    slug: row.slug as string,
+    nameEn: row.name_en as string,
+    nameAr: row.name_ar as string,
+    descriptionEn: (row.description_en as string) ?? "",
+    descriptionAr: (row.description_ar as string) ?? "",
+    sortOrder: row.sort_order as number,
+    active: Boolean(row.active),
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
   };
 }
 
-function mapProduct(row: Row): Product {
+function mapRowToOrder(row: Record<string, unknown>): Order {
   return {
-    id: str(row.id),
-    slug: str(row.slug),
-    titleEn: str(row.title_en),
-    titleAr: str(row.title_ar),
-    descriptionEn: str(row.description_en),
-    descriptionAr: str(row.description_ar),
-    priceCents: int(row.price_cents),
-    originalPriceCents: row.original_price_cents === null || row.original_price_cents === undefined ? null : int(row.original_price_cents),
-    discountPriceCents: row.discount_price_cents === null || row.discount_price_cents === undefined ? null : int(row.discount_price_cents),
-    stock: int(row.stock),
-    lowStockThreshold: row.low_stock_threshold === null || row.low_stock_threshold === undefined ? null : int(row.low_stock_threshold),
-    category: str(row.category) as Category,
-    imageUrl: str(row.image_url),
-    active: bool(row.active),
-    preorderEnabled: bool(row.preorder_enabled),
-    specWeightEn: str(row.spec_weight_en),
-    specWeightAr: str(row.spec_weight_ar),
-    specCapacityEn: str(row.spec_capacity_en),
-    specCapacityAr: str(row.spec_capacity_ar),
-    specWaterproofEn: str(row.spec_waterproof_en),
-    specWaterproofAr: str(row.spec_waterproof_ar),
-    specMaterialEn: str(row.spec_material_en),
-    specMaterialAr: str(row.spec_material_ar),
-    specSizeNotesEn: str(row.spec_size_notes_en),
-    specSizeNotesAr: str(row.spec_size_notes_ar),
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
+    id: row.id as string,
+    orderNumber: row.order_number as string,
+    userId: row.user_id as string | null,
+    userEmail: (row.user_email as string) ?? "",
+    customerName: row.customer_name as string,
+    phone: row.phone as string,
+    address: row.address as string,
+    notes: row.notes as string | null,
+    fulfillmentMethod: row.fulfillment_method as "delivery" | "pickup",
+    shippingZoneId: row.shipping_zone_id as string | null,
+    shippingZoneNameEn: (row.shipping_zone_name_en as string) ?? "",
+    shippingZoneNameAr: (row.shipping_zone_name_ar as string) ?? "",
+    shippingFeeCents: row.shipping_fee_cents as number,
+    paymentMethod: row.payment_method as "cod" | "instapay",
+    paymentStatus: row.payment_status as PaymentStatus,
+    status: row.status as OrderStatus,
+    discountType: row.discount_type as "none" | "fixed" | "percent",
+    discountValue: row.discount_value as number,
+    discountCents: row.discount_cents as number,
+    discountReason: row.discount_reason as string | null,
+    promoCodeId: row.promo_code_id as string | null,
+    promoDiscountCents: row.promo_discount_cents as number,
+    adminDiscountCents: row.admin_discount_cents as number,
+    adminDiscountType: row.admin_discount_type as "fixed" | "percent" | null,
+    adminDiscountValue: row.admin_discount_value as number | null,
+    subtotalCents: row.subtotal_cents as number,
+    totalCents: row.total_cents as number,
+    language: row.language as "en" | "ar",
+    transactionRef: row.transaction_ref as string | null,
+    receiptPath: row.receipt_path as string | null,
+    receiptSize: row.receipt_size as number | null,
+    receiptMime: row.receipt_mime as string | null,
+    adminNote: row.admin_note as string | null,
+    stockRestored: Boolean(row.stock_restored),
+    verifiedBy: row.verified_by as string | null,
+    verifiedAt: row.verified_at as string | null,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
   };
 }
 
-function mapShippingZone(row: Row): ShippingZone {
+function mapRowToOrderItem(row: Record<string, unknown>): OrderItem {
   return {
-    id: str(row.id),
-    nameEn: str(row.name_en),
-    nameAr: str(row.name_ar),
-    feeCents: int(row.fee_cents),
-    active: bool(row.active),
-    sortOrder: int(row.sort_order),
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
+    id: row.id as string,
+    orderId: row.order_id as string,
+    productId: row.product_id as string,
+    titleEn: row.title_en as string,
+    titleAr: row.title_ar as string,
+    imageUrl: (row.image_url as string) ?? "",
+    unitPriceCents: row.unit_price_cents as number,
+    originalUnitPriceCents: row.original_unit_price_cents as number | null,
+    finalUnitPriceCents: row.final_unit_price_cents as number | null,
+    quantity: row.quantity as number,
+    lineTotalCents: row.line_total_cents as number,
   };
 }
 
-function mapPreOrder(row: Row): PreOrder {
+function mapRowToUser(row: Record<string, unknown>): User {
   return {
-    id: str(row.id),
-    userId: str(row.user_id),
-    productId: nullableStr(row.product_id),
-    kind: str(row.kind) === "product" ? "product" : "custom",
-    customerName: str(row.customer_name),
-    phone: str(row.phone),
-    email: str(row.email),
-    titleEn: nullableStr(row.title_en),
-    titleAr: nullableStr(row.title_ar),
-    details: str(row.details),
-    budgetCents:
-      row.budget_cents === null || row.budget_cents === undefined
-        ? null
-        : int(row.budget_cents),
-    status: str(row.status) as PreOrderStatus,
-    adminNote: nullableStr(row.admin_note),
-    language: (str(row.language) || "en") as Language,
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
-    userEmail: nullableStr(row.user_email) ?? undefined,
+    id: row.id as string,
+    email: row.email as string,
+    passwordHash: row.password_hash as string | null,
+    name: row.name as string,
+    phone: row.phone as string | null,
+    role: row.role as "client" | "admin",
+    language: row.language as "en" | "ar",
+    provider: row.provider as "credentials" | "google",
+    sessionVersion: row.session_version as number,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
   };
 }
 
-function mapOrderItem(row: Row): OrderItem {
+function mapRowToPromoCode(row: Record<string, unknown>): PromoCode {
   return {
-    id: str(row.id),
-    orderId: str(row.order_id),
-    productId: str(row.product_id),
-    titleEn: str(row.title_en),
-    titleAr: str(row.title_ar),
-    imageUrl: str(row.image_url),
-    unitPriceCents: int(row.unit_price_cents),
-    originalUnitPriceCents: row.original_unit_price_cents === null || row.original_unit_price_cents === undefined ? null : int(row.original_unit_price_cents),
-    finalUnitPriceCents: row.final_unit_price_cents === null || row.final_unit_price_cents === undefined ? null : int(row.final_unit_price_cents),
-    quantity: int(row.quantity),
-    lineTotalCents: int(row.line_total_cents),
+    id: row.id as string,
+    code: row.code as string,
+    discountType: row.type === "percent" ? "percentage" : "fixed",
+    discountValue: row.value as number,
+    isActive: Boolean(row.active),
+    expiresAt: row.ends_at as string | null,
+    maxUses: row.max_uses as number | null,
+    usedCount: row.used_count as number,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
   };
 }
 
-function mapOrder(row: Row, items: OrderItem[] = []): Order {
+function mapRowToSessionUser(row: Record<string, unknown>): SessionUser {
   return {
-    id: str(row.id),
-    orderNumber: str(row.order_number),
-    userId: str(row.user_id),
-    customerName: str(row.customer_name),
-    phone: str(row.phone),
-    address: str(row.address),
-    notes: nullableStr(row.notes),
-    paymentMethod: str(row.payment_method) as PaymentMethod,
-    paymentStatus: str(row.payment_status) as PaymentStatus,
-    status: str(row.status) as OrderStatus,
-    fulfillmentMethod: (str(row.fulfillment_method) || "delivery") as FulfillmentMethod,
-    shippingZoneId: nullableStr(row.shipping_zone_id),
-    shippingZoneNameEn: nullableStr(row.shipping_zone_name_en),
-    shippingZoneNameAr: nullableStr(row.shipping_zone_name_ar),
-    shippingFeeCents: int(row.shipping_fee_cents),
-    discountType: (str(row.discount_type) || "none") as DiscountType,
-    discountValue: int(row.discount_value),
-    discountCents: int(row.discount_cents),
-    discountReason: nullableStr(row.discount_reason),
-    promoCodeId: nullableStr(row.promo_code_id),
-    promoDiscountCents: int(row.promo_discount_cents),
-    adminDiscountCents: int(row.admin_discount_cents),
-    adminDiscountType: nullableStr(row.admin_discount_type) as "fixed" | "percent" | null,
-    adminDiscountValue: row.admin_discount_value === null || row.admin_discount_value === undefined ? null : int(row.admin_discount_value),
-    subtotalCents: int(row.subtotal_cents),
-    totalCents: int(row.total_cents),
-    language: (str(row.language) || "en") as Language,
-    transactionRef: nullableStr(row.transaction_ref),
-    receiptPath: nullableStr(row.receipt_path),
-    receiptMime: nullableStr(row.receipt_mime),
-    receiptSize: row.receipt_size === null || row.receipt_size === undefined ? null : int(row.receipt_size),
-    adminNote: nullableStr(row.admin_note),
-    stockRestored: bool(row.stock_restored),
-    verifiedBy: nullableStr(row.verified_by),
-    verifiedAt: nullableStr(row.verified_at),
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
-    items,
-    userEmail: nullableStr(row.user_email) ?? undefined,
+    id: row.id as string,
+    email: row.email as string,
+    name: row.name as string,
+    role: row.role as "client" | "admin",
+    language: row.language as "en" | "ar",
   };
 }
 
-function mapOrderListItem(row: Row): OrderListItem {
-  return {
-    ...mapOrder(row),
-    itemCount: int(row.item_count),
-    itemsPreview: str(row.items_preview),
-  };
-}
+// ===================== Products =====================
 
-function mapAdminUser(row: Row): AdminUser {
-  return {
-    id: str(row.id),
-    email: str(row.email),
-    name: str(row.name),
-    role: str(row.role) as AdminRole,
-    active: bool(row.active),
-    sessionVersion: int(row.session_version),
-    createdBy: str(row.created_by),
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
-  };
-}
+export async function listProducts(options: { activeOnly?: boolean; category?: string; limit?: number; offset?: number } = {}): Promise<Product[]> {
+  const db = await getDb();
+  const { activeOnly = false, category, limit, offset } = options;
 
-function mapBackupSnapshot(row: Row): BackupSnapshot {
-  return {
-    id: str(row.id),
-    filename: str(row.filename),
-    path: str(row.path),
-    sizeBytes: int(row.size_bytes),
-    productsCount: int(row.products_count),
-    ordersCount: int(row.orders_count),
-    usersCount: int(row.users_count),
-    integrityCheck: str(row.integrity_check),
-    verified: bool(row.verified),
-    createdAt: str(row.created_at),
-  };
-}
-
-function mapStoreControl(row: Row): StoreControl {
-  return {
-    key: str(row.key),
-    value: str(row.value),
-    updatedBy: nullableStr(row.updated_by),
-    updatedAt: str(row.updated_at),
-  };
-}
-
-function mapCategory(row: Row): CategoryEntity {
-  return {
-    id: str(row.id),
-    slug: str(row.slug),
-    nameEn: str(row.name_en),
-    nameAr: str(row.name_ar),
-    descriptionEn: str(row.description_en),
-    descriptionAr: str(row.description_ar),
-    sortOrder: int(row.sort_order),
-    active: bool(row.active),
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
-  };
-}
-
-function mapPromoCode(row: Row): PromoCode {
-  return {
-    id: str(row.id),
-    code: str(row.code),
-    discountType: str(row.discount_type) as "percentage" | "fixed",
-    discountValue: int(row.discount_value),
-    isActive: bool(row.is_active),
-    expiresAt: nullableStr(row.expires_at),
-    maxUses: row.max_uses === null || row.max_uses === undefined ? null : int(row.max_uses),
-    usedCount: int(row.used_count),
-    createdAt: str(row.created_at),
-    updatedAt: str(row.updated_at),
-  };
-}
-
-function mapExpense(row: Row): Expense {
-  return {
-    id: str(row.id),
-    name: str(row.name),
-    valueCents: int(row.value_cents),
-    createdAt: str(row.created_at),
-  };
-}
-
-function mapPasswordResetToken(row: Row): PasswordResetToken {
-  return {
-    id: str(row.id),
-    userId: str(row.user_id),
-    tokenHash: str(row.token_hash),
-    expiresAt: str(row.expires_at),
-    used: bool(row.used),
-    createdAt: str(row.created_at),
-  };
-}
-
-function mapActivityLogEntry(row: Row): {
-  id: string;
-  actorId: string | null;
-  actorEmail: string | null;
-  actorRole: string | null;
-  action: string;
-  detail: string;
-  ipAddress: string | null;
-  createdAt: string;
-} {
-  return {
-    id: str(row.id),
-    actorId: nullableStr(row.actor_id),
-    actorEmail: nullableStr(row.actor_email),
-    actorRole: nullableStr(row.actor_role),
-    action: str(row.action),
-    detail: str(row.detail),
-    ipAddress: nullableStr(row.ip_address),
-    createdAt: str(row.created_at),
-  };
-}
-
-const ORDER_LIST_SELECT = `
-  SELECT o.*, u.email AS user_email,
-    (SELECT COALESCE(SUM(quantity), 0) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
-    (SELECT GROUP_CONCAT(title_en || ' × ' || quantity, ', ') FROM order_items oi WHERE oi.order_id = o.id) AS items_preview
-  FROM orders o
-  JOIN users u ON u.id = o.user_id
-`;
-
-/* ── Users ──────────────────────────────────────────────────────────────── */
-
-export function getUserByEmail(email: string): DbUser | null {
-  const row = getDb()
-    .prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE")
-    .get(email.trim().toLowerCase()) as Row | undefined;
-  return row ? mapDbUser(row) : null;
-}
-
-export function getUserById(id: string): DbUser | null {
-  const row = getDb().prepare("SELECT * FROM users WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapDbUser(row) : null;
-}
-
-export function createUser(input: {
-  email: string;
-  name: string;
-  phone?: string | null;
-  passwordHash?: string | null;
-  language: Language;
-  provider: "credentials" | "google";
-  role?: Role;
-}): User {
-  const db = getDb();
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO users (
-      id, email, password_hash, name, phone, role, language, provider,
-      session_version, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-  `).run(
-    id,
-    input.email.trim().toLowerCase(),
-    input.passwordHash ?? null,
-    input.name,
-    input.phone ?? null,
-    input.role ?? "client",
-    input.language,
-    input.provider,
-    now,
-    now,
-  );
-  const created = getUserById(id);
-  if (!created) throw new Error("User creation failed");
-  return created;
-}
-
-export function updateUserLanguage(userId: string, language: Language): void {
-  getDb()
-    .prepare("UPDATE users SET language = ?, updated_at = ? WHERE id = ?")
-    .run(language, new Date().toISOString(), userId);
-}
-
-export function updateUserProfile(
-  userId: string,
-  input: { name?: string; phone?: string | null; language?: Language },
-): void {
-  const db = getDb();
-  const current = getUserById(userId);
-  if (!current) throw new Error("User not found");
-  db.prepare("UPDATE users SET name = ?, phone = ?, language = ?, updated_at = ? WHERE id = ?").run(
-    input.name ?? current.name,
-    input.phone === undefined ? current.phone : input.phone,
-    input.language ?? current.language,
-    new Date().toISOString(),
-    userId,
-  );
-}
-
-export function listUsers(): User[] {
-  return (getDb().prepare("SELECT * FROM users ORDER BY created_at DESC").all() as Row[]).map(mapUser);
-}
-
-export function countUsers(): number {
-  return int((getDb().prepare("SELECT COUNT(*) AS c FROM users").get() as Row).c);
-}
-
-/* ── Admin Users (Team Management) ─────────────────────────────────────── */
-
-export function listAdminUsers(): AdminUser[] {
-  return (getDb().prepare("SELECT * FROM admin_users ORDER BY created_at DESC").all() as Row[]).map(mapAdminUser);
-}
-
-export function getAdminUserByEmail(email: string): AdminUser | null {
-  const row = getDb()
-    .prepare("SELECT * FROM admin_users WHERE email = ? COLLATE NOCASE")
-    .get(email.trim().toLowerCase()) as Row | undefined;
-  return row ? mapAdminUser(row) : null;
-}
-
-export function getAdminUserById(id: string): AdminUser | null {
-  const row = getDb().prepare("SELECT * FROM admin_users WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapAdminUser(row) : null;
-}
-
-export function createAdminUser(input: {
-  email: string;
-  name: string;
-  passwordHash: string;
-  role: AdminRole;
-  createdBy: string;
-}): AdminUser {
-  const db = getDb();
-  const id = crypto.randomUUID();
-  const current = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO admin_users (
-      id, email, name, password_hash, role, active, session_version, created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)
-  `).run(
-    id,
-    input.email.trim().toLowerCase(),
-    input.name,
-    input.passwordHash,
-    input.role,
-    input.createdBy,
-    current,
-    current,
-  );
-  const created = getAdminUserById(id);
-  if (!created) throw new Error("Admin user creation failed");
-  return created;
-}
-
-export function updateAdminUser(
-  id: string,
-  input: Partial<{
-    name: string;
-    role: AdminRole;
-    active: boolean;
-    passwordHash: string;
-  }>,
-): AdminUser | null {
-  const existing = getAdminUserById(id);
-  if (!existing) return null;
-  const db = getDb();
-  const sessionBump = input.passwordHash ? existing.sessionVersion + 1 : existing.sessionVersion;
-  db.prepare(`
-    UPDATE admin_users SET
-      name = ?,
-      role = ?,
-      active = ?,
-      password_hash = COALESCE(NULLIF(?, ''), password_hash),
-      session_version = ?,
-      updated_at = ?
-    WHERE id = ?
-  `).run(
-    input.name ?? existing.name,
-    input.role ?? existing.role,
-    input.active ?? existing.active ? 1 : 0,
-    input.passwordHash ?? "",
-    sessionBump,
-    new Date().toISOString(),
-    id,
-  );
-  return getAdminUserById(id);
-}
-
-export function deleteAdminUser(id: string): boolean {
-  // Prevent deleting the owner
-  const user = getAdminUserById(id);
-  if (user?.role === "owner") return false;
-  return getDb().prepare("DELETE FROM admin_users WHERE id = ?").run(id).changes > 0;
-}
-
-export function revokeAdminUserSessions(id: string): AdminUser | null {
-  const existing = getAdminUserById(id);
-  if (!existing) return null;
-  getDb()
-    .prepare("UPDATE admin_users SET session_version = session_version + 1, updated_at = ? WHERE id = ?")
-    .run(new Date().toISOString(), id);
-  // Also revoke in users table if they have a credentials account
-  getDb()
-    .prepare("UPDATE users SET session_version = session_version + 1, updated_at = ? WHERE email = ? COLLATE NOCASE")
-    .run(new Date().toISOString(), existing.email);
-  return getAdminUserById(id);
-}
-
-/* ── Products ───────────────────────────────────────────────────────────── */
-
-export function listProducts(options: { activeOnly?: boolean } = {}): Product[] {
-  const sql = options.activeOnly
-    ? "SELECT * FROM products WHERE active = 1 ORDER BY created_at DESC"
-    : "SELECT * FROM products ORDER BY active DESC, created_at DESC";
-  return (getDb().prepare(sql).all() as Row[]).map(mapProduct);
-}
-
-export function getProduct(id: string): Product | null {
-  const row = getDb().prepare("SELECT * FROM products WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapProduct(row) : null;
-}
-
-export function createProduct(input: {
-  titleEn: string;
-  titleAr: string;
-  descriptionEn: string;
-  descriptionAr: string;
-  priceCents: number;
-  originalPriceCents?: number | null;
-  discountPriceCents?: number | null;
-  stock: number;
-  lowStockThreshold?: number | null;
-  category: Category;
-  imageUrl: string;
-  active: boolean;
-  preorderEnabled?: boolean;
-  specWeightEn?: string;
-  specWeightAr?: string;
-  specCapacityEn?: string;
-  specCapacityAr?: string;
-  specWaterproofEn?: string;
-  specWaterproofAr?: string;
-  specMaterialEn?: string;
-  specMaterialAr?: string;
-  specSizeNotesEn?: string;
-  specSizeNotesAr?: string;
-}): Product {
-  const db = getDb();
-  const id = crypto.randomUUID();
-  const slug = input.titleEn
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '')
-    .substring(0, 80) || id;
-  const now = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO products (
-      id, slug, title_en, title_ar, description_en, description_ar,
-      price_cents, stock, category, image_url, active, preorder_enabled,
-      created_at, updated_at,
-      spec_weight_en, spec_weight_ar, spec_capacity_en, spec_capacity_ar,
-      spec_waterproof_en, spec_waterproof_ar, spec_material_en, spec_material_ar,
-      spec_size_notes_en, spec_size_notes_ar,
-      original_price_cents, discount_price_cents, low_stock_threshold
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    slug,
-    input.titleEn,
-    input.titleAr,
-    input.descriptionEn,
-    input.descriptionAr,
-    input.priceCents,
-    input.stock,
-    input.category,
-    input.imageUrl,
-    input.active ? 1 : 0,
-    input.preorderEnabled ? 1 : 0,
-    now,
-    now,
-    input.specWeightEn ?? "",
-    input.specWeightAr ?? "",
-    input.specCapacityEn ?? "",
-    input.specCapacityAr ?? "",
-    input.specWaterproofEn ?? "",
-    input.specWaterproofAr ?? "",
-    input.specMaterialEn ?? "",
-    input.specMaterialAr ?? "",
-    input.specSizeNotesEn ?? "",
-    input.specSizeNotesAr ?? "",
-    input.originalPriceCents ?? null,
-    input.discountPriceCents ?? null,
-    input.lowStockThreshold ?? null,
-  );
-  const created = getProduct(id);
-  if (!created) throw new Error("Product creation failed");
-  return created;
-}
-
-export function updateProduct(
-  id: string,
-  input: Partial<{
-    titleEn: string;
-    titleAr: string;
-    descriptionEn: string;
-    descriptionAr: string;
-    priceCents: number;
-    originalPriceCents: number | null;
-    discountPriceCents: number | null;
-    stock: number;
-    lowStockThreshold: number | null;
-    category: Category;
-    imageUrl: string;
-    active: boolean;
-    preorderEnabled: boolean;
-    specWeightEn: string;
-    specWeightAr: string;
-    specCapacityEn: string;
-    specCapacityAr: string;
-    specWaterproofEn: string;
-    specWaterproofAr: string;
-    specMaterialEn: string;
-    specMaterialAr: string;
-    specSizeNotesEn: string;
-    specSizeNotesAr: string;
-  }>,
-): Product | null {
-  const existing = getProduct(id);
-  if (!existing) return null;
-  getDb()
-    .prepare(`
-      UPDATE products SET
-        title_en = ?, title_ar = ?, description_en = ?, description_ar = ?,
-        price_cents = ?, original_price_cents = ?, discount_price_cents = ?, stock = ?, low_stock_threshold = ?,
-        category = ?, image_url = ?, active = ?,
-        preorder_enabled = ?,
-        spec_weight_en = ?, spec_weight_ar = ?, spec_capacity_en = ?, spec_capacity_ar = ?,
-        spec_waterproof_en = ?, spec_waterproof_ar = ?, spec_material_en = ?, spec_material_ar = ?,
-        spec_size_notes_en = ?, spec_size_notes_ar = ?,
-        updated_at = ?
-      WHERE id = ?
-    `)
-    .run(
-      input.titleEn ?? existing.titleEn,
-      input.titleAr ?? existing.titleAr,
-      input.descriptionEn ?? existing.descriptionEn,
-      input.descriptionAr ?? existing.descriptionAr,
-      input.priceCents ?? existing.priceCents,
-      input.originalPriceCents ?? existing.originalPriceCents,
-      input.discountPriceCents ?? existing.discountPriceCents,
-      input.stock ?? existing.stock,
-      input.lowStockThreshold ?? existing.lowStockThreshold,
-      input.category ?? existing.category,
-      input.imageUrl ?? existing.imageUrl,
-      (input.active ?? existing.active) ? 1 : 0,
-      (input.preorderEnabled ?? existing.preorderEnabled) ? 1 : 0,
-      input.specWeightEn ?? existing.specWeightEn,
-      input.specWeightAr ?? existing.specWeightAr,
-      input.specCapacityEn ?? existing.specCapacityEn,
-      input.specCapacityAr ?? existing.specCapacityAr,
-      input.specWaterproofEn ?? existing.specWaterproofEn,
-      input.specWaterproofAr ?? existing.specWaterproofAr,
-      input.specMaterialEn ?? existing.specMaterialEn,
-      input.specMaterialAr ?? existing.specMaterialAr,
-      input.specSizeNotesEn ?? existing.specSizeNotesEn,
-      input.specSizeNotesAr ?? existing.specSizeNotesAr,
-      new Date().toISOString(),
-      id,
-    );
-  return getProduct(id);
-}
-
-export function deleteProduct(id: string): boolean {
-  return getDb().prepare("DELETE FROM products WHERE id = ?").run(id).changes > 0;
-}
-
-export function countProducts(): number {
-  return int((getDb().prepare("SELECT COUNT(*) AS c FROM products").get() as Row).c);
-}
-
-export function getProductCountByCategory(slug: string): number {
-  return int((getDb().prepare("SELECT COUNT(*) AS c FROM products WHERE category = ?").get(slug) as Row).c);
-}
-
-/* ── Backup Snapshots ──────────────────────────────────────────────────── */
-
-export function listBackupSnapshots(): BackupSnapshot[] {
-  return (getDb().prepare("SELECT * FROM backup_snapshots ORDER BY created_at DESC").all() as Row[]).map(mapBackupSnapshot);
-}
-
-export function getBackupSnapshot(id: string): BackupSnapshot | null {
-  const row = getDb().prepare("SELECT * FROM backup_snapshots WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapBackupSnapshot(row) : null;
-}
-
-export function createBackupSnapshotRecord(input: {
-  id: string;
-  filename: string;
-  path: string;
-  sizeBytes: number;
-  productsCount: number;
-  ordersCount: number;
-  usersCount: number;
-  integrityCheck: string;
-  verified: boolean;
-}): BackupSnapshot {
-  const db = getDb();
-  const current = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO backup_snapshots (
-      id, filename, path, size_bytes, products_count, orders_count, users_count,
-      integrity_check, verified, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    input.id,
-    input.filename,
-    input.path,
-    input.sizeBytes,
-    input.productsCount,
-    input.ordersCount,
-    input.usersCount,
-    input.integrityCheck,
-    input.verified ? 1 : 0,
-    current,
-  );
-  const created = getBackupSnapshot(input.id);
-  if (!created) throw new Error("Backup snapshot record creation failed");
-  return created;
-}
-
-export function updateBackupSnapshotVerified(id: string, verified: boolean, integrityCheck: string): void {
-  getDb()
-    .prepare("UPDATE backup_snapshots SET verified = ?, integrity_check = ? WHERE id = ?")
-    .run(verified ? 1 : 0, integrityCheck, id);
-}
-
-export function deleteBackupSnapshot(id: string): boolean {
-  return getDb().prepare("DELETE FROM backup_snapshots WHERE id = ?").run(id).changes > 0;
-}
-
-export function pruneOldBackups(keep: number = 14): number {
-  const db = getDb();
-  const oldSnapshots = db
-    .prepare("SELECT id, path FROM backup_snapshots ORDER BY created_at DESC LIMIT -1 OFFSET ?")
-    .all(keep) as { id: string; path: string }[];
-  let deleted = 0;
-  for (const snap of oldSnapshots) {
-    try {
-      if (fs.existsSync(snap.path)) fs.unlinkSync(snap.path);
-    } catch {}
-    db.prepare("DELETE FROM backup_snapshots WHERE id = ?").run(snap.id);
-    deleted++;
-  }
-  return deleted;
-}
-
-/* ── Store Controls ────────────────────────────────────────────────────── */
-
-export function getStoreControl(key: string): StoreControl | null {
-  const row = getDb().prepare("SELECT * FROM store_controls WHERE key = ?").get(key) as Row | undefined;
-  return row ? mapStoreControl(row) : null;
-}
-
-export function getAllStoreControls(): StoreControl[] {
-  return (getDb().prepare("SELECT * FROM store_controls").all() as Row[]).map(mapStoreControl);
-}
-
-export function setStoreControl(key: string, value: string, updatedBy: string | null): void {
-  const db = getDb();
-  db.prepare(`
-    INSERT INTO store_controls (key, value, updated_by, updated_at)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
-  `).run(key, value, updatedBy, new Date().toISOString());
-}
-
-/* ── Categories ───────────────────────────────────────────────────────────── */
-
-export function listCategories(options: { activeOnly?: boolean } = {}): CategoryEntity[] {
-  const sql = options.activeOnly
-    ? "SELECT * FROM categories WHERE active = 1 ORDER BY sort_order ASC, name_en ASC"
-    : "SELECT * FROM categories ORDER BY sort_order ASC, name_en ASC";
-  return (getDb().prepare(sql).all() as Row[]).map(mapCategory);
-}
-
-export function getCategory(id: string): CategoryEntity | null {
-  const row = getDb().prepare("SELECT * FROM categories WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapCategory(row) : null;
-}
-
-export function getCategoryBySlug(slug: string): CategoryEntity | null {
-  const row = getDb().prepare("SELECT * FROM categories WHERE slug = ?").get(slug) as Row | undefined;
-  return row ? mapCategory(row) : null;
-}
-
-export function createCategory(input: {
-  slug: string;
-  nameEn: string;
-  nameAr: string;
-  descriptionEn?: string;
-  descriptionAr?: string;
-  sortOrder?: number;
-  active?: boolean;
-}): CategoryEntity {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`
-      INSERT INTO categories (
-        id, slug, name_en, name_ar, description_en, description_ar, sort_order, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-    .run(
-      id,
-      input.slug,
-      input.nameEn,
-      input.nameAr,
-      input.descriptionEn ?? "",
-      input.descriptionAr ?? "",
-      input.sortOrder ?? 0,
-      input.active ? 1 : 0,
-      now,
-      now,
-    );
-  const created = getCategory(id);
-  if (!created) throw new Error("Category creation failed");
-  return created;
-}
-
-export function updateCategory(
-  id: string,
-  input: Partial<{
-    slug: string;
-    nameEn: string;
-    nameAr: string;
-    descriptionEn: string;
-    descriptionAr: string;
-    sortOrder: number;
-    active: boolean;
-  }>,
-): CategoryEntity | null {
-  const existing = getCategory(id);
-  if (!existing) return null;
-  getDb()
-    .prepare(`
-      UPDATE categories SET
-        slug = ?, name_en = ?, name_ar = ?, description_en = ?, description_ar = ?,
-        sort_order = ?, active = ?, updated_at = ?
-      WHERE id = ?
-    `)
-    .run(
-      input.slug ?? existing.slug,
-      input.nameEn ?? existing.nameEn,
-      input.nameAr ?? existing.nameAr,
-      input.descriptionEn ?? existing.descriptionEn,
-      input.descriptionAr ?? existing.descriptionAr,
-      input.sortOrder ?? existing.sortOrder,
-      (input.active ?? existing.active) ? 1 : 0,
-      new Date().toISOString(),
-      id,
-    );
-  return getCategory(id);
-}
-
-export function deleteCategory(id: string): boolean {
-  return getDb().prepare("DELETE FROM categories WHERE id = ?").run(id).changes > 0;
-}
-
-/* ── Promo Codes ──────────────────────────────────────────────────────────── */
-
-export function listPromoCodes(options: { activeOnly?: boolean } = {}): PromoCode[] {
-  const sql = options.activeOnly
-    ? "SELECT * FROM promo_codes WHERE is_active = 1 ORDER BY created_at DESC"
-    : "SELECT * FROM promo_codes ORDER BY created_at DESC";
-  return (getDb().prepare(sql).all() as Row[]).map(mapPromoCode);
-}
-
-export function getPromoCode(id: string): PromoCode | null {
-  const row = getDb().prepare("SELECT * FROM promo_codes WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapPromoCode(row) : null;
-}
-
-export function getPromoCodeByCode(code: string): PromoCode | null {
-  const row = getDb().prepare("SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE").get(code.toUpperCase()) as Row | undefined;
-  return row ? mapPromoCode(row) : null;
-}
-
-export function createPromoCode(input: {
-  code: string;
-  discountType: "percentage" | "fixed";
-  discountValue: number;
-  isActive?: boolean;
-  expiresAt?: string | null;
-  maxUses?: number | null;
-}): PromoCode {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const normalizedCode = input.code.toUpperCase().trim();
-  getDb()
-    .prepare(`
-      INSERT INTO promo_codes (
-        id, code, discount_type, discount_value, is_active, expires_at, max_uses, used_count, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-    `)
-    .run(
-      id,
-      normalizedCode,
-      input.discountType,
-      input.discountValue,
-      input.isActive ? 1 : 0,
-      input.expiresAt ?? null,
-      input.maxUses ?? null,
-      now,
-      now,
-    );
-  const created = getPromoCode(id);
-  if (!created) throw new Error("Promo code creation failed");
-  return created;
-}
-
-export function updatePromoCode(
-  id: string,
-  input: Partial<{
-    code: string;
-    discountType: "percentage" | "fixed";
-    discountValue: number;
-    isActive: boolean;
-    expiresAt: string | null;
-    maxUses: number | null;
-  }>,
-): PromoCode | null {
-  const existing = getPromoCode(id);
-  if (!existing) return null;
-  const normalizedCode = input.code ? input.code.toUpperCase().trim() : existing.code;
-  getDb()
-    .prepare(`
-      UPDATE promo_codes SET
-        code = ?, discount_type = ?, discount_value = ?, is_active = ?,
-        expires_at = ?, max_uses = ?, updated_at = ?
-      WHERE id = ?
-    `)
-    .run(
-      normalizedCode,
-      input.discountType ?? existing.discountType,
-      input.discountValue ?? existing.discountValue,
-      (input.isActive ?? existing.isActive) ? 1 : 0,
-      input.expiresAt ?? existing.expiresAt,
-      input.maxUses ?? existing.maxUses,
-      new Date().toISOString(),
-      id,
-    );
-  return getPromoCode(id);
-}
-
-export function deletePromoCode(id: string): boolean {
-  return getDb().prepare("DELETE FROM promo_codes WHERE id = ?").run(id).changes > 0;
-}
-
-export function incrementPromoCodeUsage(id: string): void {
-  getDb().prepare("UPDATE promo_codes SET used_count = used_count + 1, updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
-}
-
-/* ── Expenses ─────────────────────────────────────────────────────────────── */
-
-export function listExpenses(): Expense[] {
-  return (getDb().prepare("SELECT * FROM expenses ORDER BY created_at DESC").all() as Row[]).map(mapExpense);
-}
-
-export function createExpense(input: { name: string; valueCents: number }): Expense {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`
-      INSERT INTO expenses (id, name, value_cents, created_at)
-      VALUES (?, ?, ?, ?)
-    `)
-    .run(id, input.name, input.valueCents, now);
-  const created = getDb().prepare("SELECT * FROM expenses WHERE id = ?").get(id) as Row | undefined;
-  if (!created) throw new Error("Expense creation failed");
-  return mapExpense(created);
-}
-
-export function deleteExpense(id: string): boolean {
-  return getDb().prepare("DELETE FROM expenses WHERE id = ?").run(id).changes > 0;
-}
-
-export function getTotalExpenses(): number {
-  const row = getDb().prepare("SELECT COALESCE(SUM(value_cents), 0) AS total FROM expenses").get() as Row | undefined;
-  return row ? int(row.total) : 0;
-}
-
-/* ── Password Reset Tokens ────────────────────────────────────────────────── */
-
-export function createPasswordResetToken(userId: string, tokenHash: string, expiresAt: string): PasswordResetToken {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`
-      INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, used, created_at)
-      VALUES (?, ?, ?, ?, 0, ?)
-    `)
-    .run(id, userId, tokenHash, expiresAt, now);
-  const created = getDb().prepare("SELECT * FROM password_reset_tokens WHERE id = ?").get(id) as Row | undefined;
-  if (!created) throw new Error("Password reset token creation failed");
-  return mapPasswordResetToken(created);
-}
-
-export function getValidPasswordResetToken(tokenHash: string): PasswordResetToken | null {
-  const now = new Date().toISOString();
-  const row = getDb()
-    .prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND expires_at > ? AND used = 0")
-    .get(tokenHash, now) as Row | undefined;
-  return row ? mapPasswordResetToken(row) : null;
-}
-
-export function markPasswordResetTokenUsed(id: string): void {
-  getDb().prepare("UPDATE password_reset_tokens SET used = 1 WHERE id = ?").run(id);
-}
-
-/* ── Settings ───────────────────────────────────────────────────────────── */
-
-export function getSettings(): StoreSettings {
-  const rows = getDb().prepare("SELECT key, value FROM settings").all() as Row[];
-  const map = new Map(rows.map((row) => [str(row.key), str(row.value)]));
-  const number = (key: string, fallback: number) => {
-    const parsed = Number(map.get(key));
-    return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : fallback;
-  };
-  return {
-    instapayIpa: map.get("instapay_ipa") || "armondayman@instapay",
-    instapayPhone: map.get("instapay_phone") || "01273648772",
-    supportEmail: map.get("support_email") || "hikingcameleg@gmail.com",
-    instagramUrl: map.get("instagram_url") || "https://instagram.com/hikingcameleg",
-    shippingFeeCents: number("shipping_fee_cents", 0),
-    lowStockThreshold: number("low_stock_threshold", 5),
-    pickupEnabled: (map.get("pickup_enabled") ?? "1") === "1",
-    pickupLocationEn:
-      map.get("pickup_location_en") || "Hiking Camel pickup point — Maadi, Cairo",
-    pickupLocationAr:
-      map.get("pickup_location_ar") || "نقطة استلام Hiking Camel — المعادي، القاهرة",
-    pickupHoursEn: map.get("pickup_hours_en") || "Daily, 11:00 AM – 8:00 PM",
-    pickupHoursAr: map.get("pickup_hours_ar") || "يوميًا، ١١ ص – ٨ م",
-    whatsappNumber: map.get("whatsapp_number") || "201273648772",
-    announcementEnabled: (map.get("announcement_enabled") ?? "0") === "1",
-    announcementTextEn: map.get("announcement_text_en") || "",
-    announcementTextAr: map.get("announcement_text_ar") || "",
-    announcementLink: map.get("announcement_link") || "",
-    announcementStyle: (map.get("announcement_style") as "bar" | "banner" | "minimal") || "bar",
-    announcementBgColor: map.get("announcement_bg_color") || "#4A6B3A",
-    announcementTextColor: map.get("announcement_text_color") || "#F5F0E1",
-    promoCodeEnabled: (map.get("promo_code_enabled") ?? "0") === "1",
-  };
-}
-
-export function saveSetting(key: string, value: string): void {
-  getDb()
-    .prepare(
-      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    )
-    .run(key, value, new Date().toISOString());
-}
-
-/* ── Shipping zones ─────────────────────────────────────────────────────── */
-
-export function listShippingZones(options: { activeOnly?: boolean } = {}): ShippingZone[] {
-  const sql = options.activeOnly
-    ? "SELECT * FROM shipping_zones WHERE active = 1 ORDER BY sort_order ASC, name_en ASC"
-    : "SELECT * FROM shipping_zones ORDER BY sort_order ASC, name_en ASC";
-  return (getDb().prepare(sql).all() as Row[]).map(mapShippingZone);
-}
-
-export function getShippingZone(id: string): ShippingZone | null {
-  const row = getDb()
-    .prepare("SELECT * FROM shipping_zones WHERE id = ?")
-    .get(id) as Row | undefined;
-  return row ? mapShippingZone(row) : null;
-}
-
-export function createShippingZone(input: {
-  nameEn: string;
-  nameAr: string;
-  feeCents: number;
-  active: boolean;
-  sortOrder: number;
-}): ShippingZone {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`
-      INSERT INTO shipping_zones (
-        id, name_en, name_ar, fee_cents, active, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-    .run(
-      id,
-      input.nameEn,
-      input.nameAr,
-      input.feeCents,
-      input.active ? 1 : 0,
-      input.sortOrder,
-      now,
-      now,
-    );
-  const created = getShippingZone(id);
-  if (!created) throw new Error("Shipping zone creation failed");
-  return created;
-}
-
-export function updateShippingZone(
-  id: string,
-  input: Partial<{
-    nameEn: string;
-    nameAr: string;
-    feeCents: number;
-    active: boolean;
-    sortOrder: number;
-  }>,
-): ShippingZone | null {
-  const existing = getShippingZone(id);
-  if (!existing) return null;
-  getDb()
-    .prepare(`
-      UPDATE shipping_zones SET
-        name_en = ?, name_ar = ?, fee_cents = ?, active = ?, sort_order = ?, updated_at = ?
-      WHERE id = ?
-    `)
-    .run(
-      input.nameEn ?? existing.nameEn,
-      input.nameAr ?? existing.nameAr,
-      input.feeCents ?? existing.feeCents,
-      (input.active ?? existing.active) ? 1 : 0,
-      input.sortOrder ?? existing.sortOrder,
-      new Date().toISOString(),
-      id,
-    );
-  return getShippingZone(id);
-}
-
-export function deleteShippingZone(id: string): boolean {
-  return getDb().prepare("DELETE FROM shipping_zones WHERE id = ?").run(id).changes > 0;
-}
-
-/* ── Pre-orders / custom gear requests ──────────────────────────────────── */
-
-const PRE_ORDER_SELECT = `
-  SELECT p.*, u.email AS user_email
-  FROM pre_orders p
-  JOIN users u ON u.id = p.user_id
-`;
-
-export function createPreOrder(input: {
-  userId: string;
-  productId: string | null;
-  kind: "product" | "custom";
-  customerName: string;
-  phone: string;
-  email: string;
-  titleEn: string | null;
-  titleAr: string | null;
-  details: string;
-  budgetCents: number | null;
-  language: Language;
-}): PreOrder {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`
-      INSERT INTO pre_orders (
-        id, user_id, product_id, kind, customer_name, phone, email,
-        title_en, title_ar, details, budget_cents, status, admin_note, language,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', NULL, ?, ?, ?)
-    `)
-    .run(
-      id,
-      input.userId,
-      input.productId,
-      input.kind,
-      input.customerName,
-      input.phone,
-      input.email,
-      input.titleEn,
-      input.titleAr,
-      input.details,
-      input.budgetCents,
-      input.language,
-      now,
-      now,
-    );
-  const created = getPreOrderById(id);
-  if (!created) throw new Error("Pre-order creation failed");
-  return created;
-}
-
-export function getPreOrderById(id: string): PreOrder | null {
-  const row = getDb()
-    .prepare(`${PRE_ORDER_SELECT} WHERE p.id = ?`)
-    .get(id) as Row | undefined;
-  return row ? mapPreOrder(row) : null;
-}
-
-export function listPreOrders(filters: {
-  status?: PreOrderStatus | "all";
-  search?: string;
-} = {}): PreOrder[] {
-  const clauses: string[] = [];
-  const params: string[] = [];
-  if (filters.status && filters.status !== "all") {
-    clauses.push("p.status = ?");
-    params.push(filters.status);
-  }
-  if (filters.search?.trim()) {
-    const term = `%${filters.search.trim().slice(0, 80)}%`;
-    clauses.push(
-      "(p.customer_name LIKE ? OR p.email LIKE ? OR p.phone LIKE ? OR p.details LIKE ? OR p.title_en LIKE ? OR p.title_ar LIKE ?)",
-    );
-    params.push(term, term, term, term, term, term);
-  }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  return (
-    getDb()
-      .prepare(`${PRE_ORDER_SELECT} ${where} ORDER BY p.created_at DESC LIMIT 500`)
-      .all(...params) as Row[]
-  ).map(mapPreOrder);
-}
-
-export function updatePreOrderStatus(
-  id: string,
-  status: PreOrderStatus,
-  adminNote: string | null,
-): PreOrder | null {
-  const existing = getPreOrderById(id);
-  if (!existing) return null;
-  getDb()
-    .prepare("UPDATE pre_orders SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?")
-    .run(status, adminNote, new Date().toISOString(), id);
-  return getPreOrderById(id);
-}
-
-export function countPendingPreOrders(): number {
-  return int(
-    (getDb()
-      .prepare(
-        "SELECT COUNT(*) AS c FROM pre_orders WHERE status IN ('submitted','reviewing','quoted')",
-      )
-      .get() as Row).c,
-  );
-}
-
-export function listPreOrdersByUser(userId: string): PreOrder[] {
-  return (
-    getDb()
-      .prepare(`${PRE_ORDER_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC`)
-      .all(userId) as Row[]
-  ).map(mapPreOrder);
-}
-
-/* ── Orders ─────────────────────────────────────────────────────────────── */
-
-export function getOrderById(id: string): Order | null {
-  const row = getDb().prepare("SELECT * FROM orders WHERE id = ?").get(id) as Row | undefined;
-  if (!row) return null;
-  const items = (
-    getDb()
-      .prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY rowid ASC")
-      .all(id) as Row[]
-  ).map(mapOrderItem);
-  const user = getDb()
-    .prepare("SELECT email FROM users WHERE id = ?")
-    .get(str(row.user_id)) as Row | undefined;
-  const order = mapOrder({ ...row, user_email: user ? user.email : null }, items);
-  return order;
-}
-
-export function getOrderByNumber(orderNumber: string): Order | null {
-  const row = getDb()
-    .prepare("SELECT id FROM orders WHERE order_number = ?")
-    .get(orderNumber) as Row | undefined;
-  return row ? getOrderById(str(row.id)) : null;
-}
-
-export function listOrdersByUser(userId: string): OrderListItem[] {
-  return (
-    getDb()
-      .prepare(`${ORDER_LIST_SELECT} WHERE o.user_id = ? ORDER BY o.created_at DESC`)
-      .all(userId) as Row[]
-  ).map(mapOrderListItem);
-}
-
-export function listOrders(filters: {
-  status?: OrderStatus | "all";
-  paymentStatus?: PaymentStatus | "all";
-  search?: string;
-}): OrderListItem[] {
-  const clauses: string[] = [];
+  let sql = "SELECT * FROM products WHERE 1=1";
   const params: (string | number)[] = [];
-  if (filters.status && filters.status !== "all") {
-    clauses.push("o.status = ?");
-    params.push(filters.status);
+
+  if (activeOnly) {
+    sql += " AND active = 1";
   }
-  if (filters.paymentStatus && filters.paymentStatus !== "all") {
-    clauses.push("o.payment_status = ?");
-    params.push(filters.paymentStatus);
+  if (category) {
+    sql += " AND category_id = ?";
+    params.push(category);
   }
-  if (filters.search?.trim()) {
-    const term = `%${filters.search.trim().slice(0, 80)}%`;
-    clauses.push(
-      "(o.order_number LIKE ? OR o.customer_name LIKE ? OR o.phone LIKE ? OR u.email LIKE ?)",
+  sql += " ORDER BY created_at DESC";
+  if (limit) {
+    sql += " LIMIT ?";
+    params.push(limit);
+  }
+  if (offset) {
+    sql += " OFFSET ?";
+    params.push(offset);
+  }
+
+  if (db instanceof DatabaseSync) {
+    const stmt = db.prepare(sql);
+    const rows = params.length ? stmt.all(...params) : stmt.all();
+    return rows.map(mapRowToProduct);
+  } else {
+    const stmt = db.prepare(sql);
+    if (params.length) stmt.bind(...params);
+    const rows = await stmt.all();
+    return rows.map(mapRowToProduct);
+  }
+}
+
+export async function getProductCountByCategory(categoryId: string): Promise<number> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT COUNT(*) as count FROM products WHERE category_id = ? AND active = 1").get(categoryId) as { count: number } | null;
+    return row?.count ?? 0;
+  } else {
+    const row = await db.prepare("SELECT COUNT(*) as count FROM products WHERE category_id = ? AND active = 1").bind(categoryId).get() as { count: number } | null;
+    return row?.count ?? 0;
+  }
+}
+
+export async function getProduct(id: string): Promise<Product | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM products WHERE id = ?").get(id);
+    return row ? mapRowToProduct(row) : null;
+  } else {
+    const row = await db.prepare("SELECT * FROM products WHERE id = ?").bind(id).get();
+    return row ? mapRowToProduct(row) : null;
+  }
+}
+
+export async function createProduct(data: Omit<Product, "createdAt" | "updatedAt">): Promise<Product> {
+  const db = await getDb();
+  const current = now();
+  const id = data.id || uuidv4();
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO products (id, title_en, title_ar, description_en, description_ar, price_cents, stock, category_id, image_url, active, created_at, updated_at, discount_type, discount_value, discount_starts_at, discount_ends_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.titleEn,
+      data.titleAr,
+      data.descriptionEn ?? null,
+      data.descriptionAr ?? null,
+      data.priceCents,
+      data.stock,
+      data.category,
+      data.imageUrl ?? null,
+      data.active ? 1 : 0,
+      current,
+      current,
+      data.discountType,
+      data.discountValue,
+      data.discountStartsAt ?? null,
+      data.discountEndsAt ?? null
     );
-    params.push(term, term, term, term);
+  } else {
+    await db.prepare(`
+      INSERT INTO products (id, title_en, title_ar, description_en, description_ar, price_cents, stock, category_id, image_url, active, created_at, updated_at, discount_type, discount_value, discount_starts_at, discount_ends_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      id,
+      data.titleEn,
+      data.titleAr,
+      data.descriptionEn ?? null,
+      data.descriptionAr ?? null,
+      data.priceCents,
+      data.stock,
+      data.category,
+      data.imageUrl ?? null,
+      data.active ? 1 : 0,
+      current,
+      current,
+      data.discountType,
+      data.discountValue,
+      data.discountStartsAt ?? null,
+      data.discountEndsAt ?? null
+    ).run();
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  return (
-    getDb()
-      .prepare(`${ORDER_LIST_SELECT} ${where} ORDER BY o.created_at DESC LIMIT 500`)
-      .all(...params) as Row[]
-  ).map(mapOrderListItem);
+
+  const product = await getProduct(id);
+  if (!product) throw new Error("Product creation failed");
+  return product;
 }
 
-export function listAllOrdersWithItems(): Order[] {
-  const rows = getDb()
-    .prepare(`${ORDER_LIST_SELECT} ORDER BY o.created_at DESC`)
-    .all() as Row[];
-  const itemRows = getDb().prepare("SELECT * FROM order_items ORDER BY rowid ASC").all() as Row[];
-  const itemsByOrder = new Map<string, OrderItem[]>();
-  for (const itemRow of itemRows) {
-    const item = mapOrderItem(itemRow);
-    const list = itemsByOrder.get(item.orderId) ?? [];
-    list.push(item);
-    itemsByOrder.set(item.orderId, list);
-  }
-  return rows.map((row) => mapOrder(row, itemsByOrder.get(str(row.id)) ?? []));
-}
+export async function updateProduct(id: string, data: Partial<Product>): Promise<Product> {
+  const db = await getDb();
+  const current = now();
+  const fields: string[] = [];
+  const params: (string | number | null)[] = [];
 
-export type DashboardStats = {
-  ordersTotal: number;
-  ordersToday: number;
-  awaitingPayment: number;
-  activeOrders: number;
-  revenueCents: number;
-  lowStock: number;
-  usersTotal: number;
-  productsTotal: number;
-  preOrdersPending: number;
-};
-
-export function getDashboardStats(lowStockThreshold: number): DashboardStats {
-  const db = getDb();
-  const one = (sql: string) => int((db.prepare(sql).get() as Row).c);
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-  return {
-    ordersTotal: one("SELECT COUNT(*) AS c FROM orders"),
-    ordersToday: one(
-      `SELECT COUNT(*) AS c FROM orders WHERE created_at >= '${startOfDay.toISOString()}'`,
-    ),
-    awaitingPayment: one(
-      "SELECT COUNT(*) AS c FROM orders WHERE payment_status = 'pending_verification'",
-    ),
-    activeOrders: one(
-      "SELECT COUNT(*) AS c FROM orders WHERE status IN ('pending_confirmation','pending_payment_verification','confirmed','shipped')",
-    ),
-    revenueCents: int(
-      (db
-        .prepare(
-          "SELECT COALESCE(SUM(total_cents), 0) AS c FROM orders WHERE payment_status = 'verified' AND status != 'cancelled'",
-        )
-        .get() as Row).c,
-    ),
-    lowStock: (db
-      .prepare("SELECT id FROM products WHERE active = 1 AND stock <= ?")
-      .all(lowStockThreshold) as Row[]).length,
-    usersTotal: one("SELECT COUNT(*) AS c FROM users"),
-    productsTotal: one("SELECT COUNT(*) AS c FROM products"),
-    preOrdersPending: one(
-      "SELECT COUNT(*) AS c FROM pre_orders WHERE status IN ('submitted','reviewing','quoted')",
-    ),
+  const allowedFields = ["titleEn", "titleAr", "descriptionEn", "descriptionAr", "priceCents", "stock", "category", "imageUrl", "active", "discountType", "discountValue", "discountStartsAt", "discountEndsAt"];
+  const fieldMap: Record<string, string> = {
+    titleEn: "title_en",
+    titleAr: "title_ar",
+    descriptionEn: "description_en",
+    descriptionAr: "description_ar",
+    priceCents: "price_cents",
+    stock: "stock",
+    category: "category_id",
+    imageUrl: "image_url",
+    active: "active",
+    discountType: "discount_type",
+    discountValue: "discount_value",
+    discountStartsAt: "discount_starts_at",
+    discountEndsAt: "discount_ends_at",
   };
+
+  for (const [key, value] of Object.entries(data)) {
+    if (allowedFields.includes(key) && value !== undefined) {
+      fields.push(`${fieldMap[key]} = ?`);
+      params.push(value === null ? null : (typeof value === "boolean" ? (value ? 1 : 0) : value));
+    }
+  }
+
+  if (fields.length === 0) {
+    const existing = await getProduct(id);
+    if (!existing) throw new Error("Product not found");
+    return existing;
+  }
+
+  fields.push("updated_at = ?");
+  params.push(current);
+  params.push(id);
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`UPDATE products SET ${fields.join(", ")} WHERE id = ?`).run(...params);
+  } else {
+    await db.prepare(`UPDATE products SET ${fields.join(", ")} WHERE id = ?`).bind(...params).run();
+  }
+
+  const product = await getProduct(id);
+  if (!product) throw new Error("Product not found after update");
+  return product;
 }
 
-export function getActivity(limit = 8): {
-  id: string;
-  action: string;
-  detail: string;
-  actorEmail: string | null;
-  createdAt: string;
-}[] {
-  return (getDb()
-    .prepare("SELECT * FROM activity_log ORDER BY created_at DESC LIMIT ?")
-    .all(Math.min(Math.max(limit, 1), 50)) as Row[]).map((row) => ({
-    id: str(row.id),
-    action: str(row.action),
-    detail: str(row.detail),
-    actorEmail: nullableStr(row.actor_email),
-    createdAt: str(row.created_at),
+export async function deleteProduct(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM products WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM products WHERE id = ?").bind(id).run();
+  }
+}
+
+// ===================== Categories =====================
+
+export async function listCategories(): Promise<CategoryEntity[]> {
+  const db = await getDb();
+  const rows = await db.prepare("SELECT * FROM categories ORDER BY sort_order, name_en").all();
+  return rows.map((row: Record<string, unknown>) => ({
+    id: row.id as string,
+    slug: row.slug as string,
+    nameEn: row.name_en as string,
+    nameAr: row.name_ar as string,
+    descriptionEn: (row.description_en as string) ?? "",
+    descriptionAr: (row.description_ar as string) ?? "",
+    sortOrder: row.sort_order as number,
+    active: Boolean(row.active),
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
   }));
 }
 
-export function getActivityLogs(limit = 100): {
-  id: string;
-  actorId: string | null;
-  actorEmail: string | null;
-  actorRole: string | null;
-  action: string;
-  detail: string;
-  ipAddress: string | null;
-  createdAt: string;
-}[] {
-  return (getDb()
-    .prepare("SELECT * FROM activity_log ORDER BY created_at DESC LIMIT ?")
-    .all(Math.min(Math.max(limit, 1), 500)) as Row[]).map(mapActivityLogEntry);
-}
-
-export function logActivityWithContext(
-  action: string,
-  detail: string,
-  actor: { id: string; email: string; role: string } | null,
-  ipAddress: string | null,
-): void {
-  try {
-    getDb()
-      .prepare(
-        "INSERT INTO activity_log (id, actor_id, actor_email, actor_role, action, detail, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        crypto.randomUUID(),
-        actor?.id ?? null,
-        actor?.email ?? null,
-        actor?.role ?? null,
-        action,
-        detail.slice(0, 1000),
-        ipAddress,
-        now(),
-      );
-  } catch (error) {
-    console.error("[hiking-camel] Failed to write activity log", error);
+export async function getCategory(id: string): Promise<CategoryEntity | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM categories WHERE id = ?").get(id);
+    return row ? {
+      id: row.id as string,
+      slug: row.slug as string,
+      nameEn: row.name_en as string,
+      nameAr: row.name_ar as string,
+      descriptionEn: (row.description_en as string) ?? "",
+      descriptionAr: (row.description_ar as string) ?? "",
+      sortOrder: row.sort_order as number,
+      active: Boolean(row.active),
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+    } : null;
+  } else {
+    const row = await db.prepare("SELECT * FROM categories WHERE id = ?").bind(id).get();
+    return row ? {
+      id: row.id as string,
+      slug: row.slug as string,
+      nameEn: row.name_en as string,
+      nameAr: row.name_ar as string,
+      descriptionEn: (row.description_en as string) ?? "",
+      descriptionAr: (row.description_ar as string) ?? "",
+      sortOrder: row.sort_order as number,
+      active: Boolean(row.active),
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+    } : null;
   }
 }
 
-/* ── Contact ────────────────────────────────────────────────────────────── */
+export async function createCategory(data: Omit<CategoryEntity, "createdAt" | "updatedAt" | "id"> & { id?: string }): Promise<CategoryEntity> {
+  const db = await getDb();
+  const current = now();
+  const id = data.id || uuidv4();
 
-export type ContactMessageRow = {
-  id: string;
-  userId: string | null;
-  name: string;
-  email: string;
-  message: string;
-  language: Language;
-  emailSent: boolean;
-  createdAt: string;
-};
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO categories (id, slug, name_en, name_ar, description_en, description_ar, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, data.slug, data.nameEn, data.nameAr, data.descriptionEn ?? null, data.descriptionAr ?? null, data.sortOrder, current, current);
+  } else {
+    await db.prepare(`
+      INSERT INTO categories (id, slug, name_en, name_ar, description_en, description_ar, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(id, data.slug, data.nameEn, data.nameAr, data.descriptionEn ?? null, data.descriptionAr ?? null, data.sortOrder, current, current).run();
+  }
 
-export function createContactMessage(input: {
-  userId: string | null;
-  name: string;
-  email: string;
-  message: string;
-  language: Language;
-}): ContactMessageRow {
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`
-      INSERT INTO contact_messages (id, user_id, name, email, message, language, email_sent, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-    `)
-    .run(id, input.userId, input.name, input.email, input.message, input.language, now);
+  const cat = await getCategory(id);
+  if (!cat) throw new Error("Category creation failed");
+  return cat;
+}
+
+export async function updateCategory(id: string, data: Partial<CategoryEntity>): Promise<CategoryEntity> {
+  const db = await getDb();
+  const current = now();
+  const fields: string[] = [];
+  const params: (string | number | null)[] = [];
+
+  const allowedFields = ["slug", "nameEn", "nameAr", "descriptionEn", "descriptionAr", "sortOrder"];
+  const fieldMap: Record<string, string> = {
+    slug: "slug",
+    nameEn: "name_en",
+    nameAr: "name_ar",
+    descriptionEn: "description_en",
+    descriptionAr: "description_ar",
+    sortOrder: "sort_order",
+  };
+
+  for (const [key, value] of Object.entries(data)) {
+    if (["slug", "nameEn", "nameAr", "descriptionEn", "descriptionAr", "sortOrder"].includes(key) && value !== undefined) {
+      fields.push(`${key === "slug" ? "slug" : key === "nameEn" ? "name_en" : key === "nameAr" ? "name_ar" : key === "descriptionEn" ? "description_en" : key === "descriptionAr" ? "description_ar" : "sort_order"} = ?`);
+      params.push(typeof value === "boolean" ? (value ? 1 : 0) : value);
+    }
+  }
+
+  if (fields.length === 0) {
+    const existing = await getCategory(id);
+    if (!existing) throw new Error("Category not found");
+    return existing;
+  }
+
+  fields.push("updated_at = ?");
+  params.push(current);
+  params.push(id);
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`UPDATE categories SET ${fields.join(", ")} WHERE id = ?`).run(...params);
+  } else {
+    await db.prepare(`UPDATE categories SET ${fields.join(", ")} WHERE id = ?`).bind(...params).run();
+  }
+
+  const cat = await getCategory(id);
+  if (!cat) throw new Error("Category not found after update");
+  return cat;
+}
+
+export async function deleteCategory(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM categories WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM categories WHERE id = ?").bind(id).run();
+  }
+}
+
+// ===================== Orders =====================
+
+export async function listOrders(options: { status?: OrderStatus | "all"; payment?: PaymentStatus | "all"; limit?: number; offset?: number; userId?: string } = {}): Promise<OrderListItem[]> {
+  const db = await getDb();
+  const { status, payment, limit, offset, userId } = options;
+
+  let sql = `
+    SELECT o.*, COUNT(oi.id) as item_count
+    FROM orders o
+    LEFT JOIN order_items oi ON oi.order_id = o.id
+    WHERE 1=1
+  `;
+  const params: (string | number)[] = [];
+
+  if (status && status !== "all") {
+    sql += " AND o.status = ?";
+    params.push(status);
+  }
+  if (payment && payment !== "all") {
+    sql += " AND o.payment_status = ?";
+    params.push(payment);
+  }
+  if (userId) {
+    sql += " AND o.user_id = ?";
+    params.push(userId);
+  }
+
+  sql += " GROUP BY o.id ORDER BY o.created_at DESC";
+
+  if (limit) {
+    sql += " LIMIT ?";
+    params.push(limit);
+  }
+  if (offset) {
+    sql += " OFFSET ?";
+    params.push(offset);
+  }
+
+  if (db instanceof DatabaseSync) {
+    const stmt = db.prepare(sql);
+    const rows = params.length ? stmt.all(...params) : stmt.all();
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id as string,
+      orderNumber: row.order_number as string,
+      userId: row.user_id as string | null,
+      userEmail: (row.user_email as string) ?? "",
+      customerName: row.customer_name as string,
+      phone: row.phone as string,
+      address: row.address as string,
+      notes: row.notes as string | null,
+      fulfillmentMethod: row.fulfillment_method as "delivery" | "pickup",
+      shippingZoneId: row.shipping_zone_id as string | null,
+      shippingZoneNameEn: (row.shipping_zone_name_en as string) ?? "",
+      shippingZoneNameAr: (row.shipping_zone_name_ar as string) ?? "",
+      shippingFeeCents: row.shipping_fee_cents as number,
+      paymentMethod: row.payment_method as "cod" | "instapay",
+      paymentStatus: row.payment_status as PaymentStatus,
+      status: row.status as OrderStatus,
+      discountType: row.discount_type as "none" | "fixed" | "percent",
+      discountValue: row.discount_value as number,
+      discountCents: row.discount_cents as number,
+      discountReason: row.discount_reason as string | null,
+      promoCodeId: row.promo_code_id as string | null,
+      promoDiscountCents: row.promo_discount_cents as number,
+      adminDiscountCents: row.admin_discount_cents as number,
+      adminDiscountType: row.admin_discount_type as "fixed" | "percent" | null,
+      adminDiscountValue: row.admin_discount_value as number | null,
+      subtotalCents: row.subtotal_cents as number,
+      totalCents: row.total_cents as number,
+      language: row.language as "en" | "ar",
+      transactionRef: row.transaction_ref as string | null,
+      receiptPath: row.receipt_path as string | null,
+      receiptSize: row.receipt_size as number | null,
+      receiptMime: row.receipt_mime as string | null,
+      adminNote: row.admin_note as string | null,
+      stockRestored: Boolean(row.stock_restored),
+      verifiedBy: row.verified_by as string | null,
+      verifiedAt: row.verified_at as string | null,
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+      itemCount: row.item_count as number,
+      itemsPreview: "", // Will be populated by caller if needed
+    }));
+  } else {
+    const stmt = db.prepare(sql);
+    if (params.length) stmt.bind(...params);
+    const rows = await stmt.all();
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id as string,
+      orderNumber: row.order_number as string,
+      userId: row.user_id as string | null,
+      userEmail: (row.user_email as string) ?? "",
+      customerName: row.customer_name as string,
+      phone: row.phone as string,
+      address: row.address as string,
+      notes: row.notes as string | null,
+      fulfillmentMethod: row.fulfillment_method as "delivery" | "pickup",
+      shippingZoneId: row.shipping_zone_id as string | null,
+      shippingZoneNameEn: (row.shipping_zone_name_en as string) ?? "",
+      shippingZoneNameAr: (row.shipping_zone_name_ar as string) ?? "",
+      shippingFeeCents: row.shipping_fee_cents as number,
+      paymentMethod: row.payment_method as "cod" | "instapay",
+      paymentStatus: row.payment_status as PaymentStatus,
+      status: row.status as OrderStatus,
+      discountType: row.discount_type as "none" | "fixed" | "percent",
+      discountValue: row.discount_value as number,
+      discountCents: row.discount_cents as number,
+      discountReason: row.discount_reason as string | null,
+      promoCodeId: row.promo_code_id as string | null,
+      promoDiscountCents: row.promo_discount_cents as number,
+      adminDiscountCents: row.admin_discount_cents as number,
+      adminDiscountType: row.admin_discount_type as "fixed" | "percent" | null,
+      adminDiscountValue: row.admin_discount_value as number | null,
+      subtotalCents: row.subtotal_cents as number,
+      totalCents: row.total_cents as number,
+      language: row.language as "en" | "ar",
+      transactionRef: row.transaction_ref as string | null,
+      receiptPath: row.receipt_path as string | null,
+      receiptSize: row.receipt_size as number | null,
+      receiptMime: row.receipt_mime as string | null,
+      adminNote: row.admin_note as string | null,
+      stockRestored: Boolean(row.stock_restored),
+      verifiedBy: row.verified_by as string | null,
+      verifiedAt: row.verified_at as string | null,
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+      itemCount: row.item_count as number,
+      itemsPreview: "", // Will be populated by caller if needed
+    }));
+  }
+}
+
+export async function getOrder(id: string): Promise<Order | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+    return row ? mapRowToOrder(row) : null;
+  } else {
+    const row = await db.prepare("SELECT * FROM orders WHERE id = ?").bind(id).get();
+    return row ? mapRowToOrder(row) : null;
+  }
+}
+
+export async function getOrderById(id: string): Promise<Order | null> {
+  return getOrder(id);
+}
+
+export async function getOrderWithItems(id: string): Promise<{ order: Order; items: OrderItem[] } | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const orderRow = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+    if (!orderRow) return null;
+
+    const itemsRows = db.prepare("SELECT * FROM order_items WHERE order_id = ?").all(id);
+    const items = itemsRows.map(mapRowToOrderItem);
+
+    return { order: mapRowToOrder(orderRow), items };
+  } else {
+    const orderRow = await db.prepare("SELECT * FROM orders WHERE id = ?").bind(id).get();
+    if (!orderRow) return null;
+
+    const itemsRows = await db.prepare("SELECT * FROM order_items WHERE order_id = ?").bind(id).all();
+    const items = itemsRows.map(mapRowToOrderItem);
+
+    return { order: mapRowToOrder(orderRow), items };
+  }
+}
+
+export async function createOrder(data: Omit<Order, "id" | "createdAt" | "updatedAt"> & { items: Omit<OrderItem, "id" | "orderId" | "lineTotalCents">[] }): Promise<Order> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+
+  // Calculate line totals
+  const itemsWithTotals = data.items.map(item => ({
+    ...item,
+    lineTotalCents: item.unitPriceCents * item.quantity,
+  }));
+
+  const totalCents = itemsWithTotals.reduce((sum, item) => sum + item.lineTotalCents, 0);
+  const discountCents = data.discountType === "fixed" ? Math.round(data.discountValue * 100) : data.discountType === "percent" ? Math.round(totalCents * data.discountValue / 100) : 0;
+  const finalTotal = Math.max(0, totalCents - discountCents);
+
+  // Generate order number
+  const orderNumber = `HC-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+  // Insert order
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO orders (id, order_number, user_id, user_email, customer_name, phone, address, notes, fulfillment_method, shipping_zone_id, payment_method, payment_status, status, total_cents, discount_type, discount_value, discount_reason, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      orderNumber,
+      data.userId ?? null,
+      data.userEmail ?? null,
+      data.customerName,
+      data.phone,
+      data.address,
+      data.notes ?? null,
+      data.fulfillmentMethod,
+      data.shippingZoneId ?? null,
+      data.paymentMethod,
+      data.paymentStatus,
+      data.status,
+      finalTotal,
+      data.discountType,
+      data.discountValue,
+      data.discountReason ?? null,
+      current,
+      current
+    );
+  } else {
+    await db.prepare(`
+      INSERT INTO orders (id, order_number, user_id, user_email, customer_name, phone, address, notes, fulfillment_method, shipping_zone_id, payment_method, payment_status, status, total_cents, discount_type, discount_value, discount_reason, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      id,
+      orderNumber,
+      data.userId ?? null,
+      data.userEmail ?? null,
+      data.customerName,
+      data.phone,
+      data.address,
+      data.notes ?? null,
+      data.fulfillmentMethod,
+      data.shippingZoneId ?? null,
+      data.paymentMethod,
+      data.paymentStatus,
+      data.status,
+      finalTotal,
+      data.discountType,
+      data.discountValue,
+      data.discountReason ?? null,
+      current,
+      current
+    ).run();
+  }
+
+  // Insert items
+  for (const item of data.items) {
+    if (db instanceof DatabaseSync) {
+      db.prepare(`
+        INSERT INTO order_items (id, order_id, product_id, title_en, title_ar, unit_price_cents, quantity, line_total_cents, image_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        uuidv4(),
+        id,
+        item.productId,
+        item.titleEn,
+        item.titleAr,
+        item.unitPriceCents,
+        item.quantity,
+        item.lineTotalCents,
+        item.imageUrl ?? null
+      );
+    } else {
+      await db.prepare(`
+        INSERT INTO order_items (id, order_id, product_id, title_en, title_ar, unit_price_cents, quantity, line_total_cents, image_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        uuidv4(),
+        id,
+        item.productId,
+        item.titleEn,
+        item.titleAr,
+        item.unitPriceCents,
+        item.quantity,
+        item.lineTotalCents,
+        item.imageUrl ?? null
+      ).run();
+    }
+  }
+
+  const order = await getOrder(id);
+  if (!order) throw new Error("Order creation failed");
+  return order;
+}
+
+export async function updateOrder(id: string, data: Partial<Order>): Promise<Order> {
+  const db = await getDb();
+  const current = now();
+  const fields: string[] = [];
+  const params: (string | number | null)[] = [];
+
+  const allowedFields = ["customerName", "phone", "address", "notes", "fulfillmentMethod", "shippingZoneId", "paymentMethod", "paymentStatus", "status", "discountType", "discountValue", "discountReason", "adminNote", "transactionRef", "verifiedAt"];
+  const fieldMap: Record<string, string> = {
+    customerName: "customer_name",
+    phone: "phone",
+    address: "address",
+    notes: "notes",
+    fulfillmentMethod: "fulfillment_method",
+    shippingZoneId: "shipping_zone_id",
+    paymentMethod: "payment_method",
+    paymentStatus: "payment_status",
+    status: "status",
+    discountType: "discount_type",
+    discountValue: "discount_value",
+    discountReason: "discount_reason",
+    adminNote: "admin_note",
+    transactionRef: "transaction_ref",
+    verifiedAt: "verified_at",
+  };
+
+  // Filter data to only allowed fields to avoid type issues with Order.items
+  const filteredData: Record<string, unknown> = {};
+  for (const key of allowedFields) {
+    if (key in data && data[key as keyof typeof data] !== undefined) {
+      filteredData[key] = data[key as keyof typeof data];
+    }
+  }
+
+  for (const [key, value] of Object.entries(filteredData)) {
+    if (value === undefined) continue;
+    fields.push(`${fieldMap[key]} = ?`);
+    const paramValue: string | number | null = value === null ? null : (typeof value === "boolean" ? (value ? 1 : 0) : value as string | number);
+    params.push(paramValue);
+  }
+
+  if (fields.length > 0) {
+    fields.push("updated_at = ?");
+    params.push(current);
+    params.push(id);
+    if (db instanceof DatabaseSync) {
+      db.prepare(`UPDATE orders SET ${fields.join(", ")} WHERE id = ?`).run(...params);
+    } else {
+      await db.prepare(`UPDATE orders SET ${fields.join(", ")} WHERE id = ?`).bind(...params).run();
+    }
+  }
+
+  const order = await getOrder(id);
+  if (!order) throw new Error("Order not found");
+  return order;
+}
+
+export async function deleteOrder(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM orders WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM orders WHERE id = ?").bind(id).run();
+  }
+}
+
+export async function listAllOrdersWithItems(): Promise<Order[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT * FROM orders ORDER BY created_at DESC").all();
+    const orders = rows.map(mapRowToOrder);
+    return orders;
+  } else {
+    const rows = await db.prepare("SELECT * FROM orders ORDER BY created_at DESC").all();
+    const orders = rows.map(mapRowToOrder);
+    return orders;
+}
+}
+
+// ===================== Users =====================
+
+export async function getUserByEmail(email: string): Promise<User | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").get(email);
+    return row ? mapRowToUser(row) : null;
+  } else {
+    const row = await db.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(email).get();
+    return row ? mapRowToUser(row) : null;
+  }
+}
+
+export async function getUserById(id: string): Promise<User | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+    return row ? mapRowToUser(row) : null;
+  } else {
+    const row = await db.prepare("SELECT * FROM users WHERE id = ?").bind(id).get();
+    return row ? mapRowToUser(row) : null;
+  }
+}
+
+export async function createUser(data: Omit<User, "id" | "createdAt" | "updatedAt" | "sessionVersion">): Promise<User> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO users (id, email, password_hash, name, phone, role, language, provider, session_version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(id, data.email, data.passwordHash, data.name, data.phone ?? null, data.role, data.language, data.provider, current, current);
+  } else {
+    await db.prepare(`
+      INSERT INTO users (id, email, password_hash, name, phone, role, language, provider, session_version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).bind(id, data.email, data.passwordHash, data.name, data.phone ?? null, data.role, data.language, data.provider, current, current).run();
+  }
+
+  const user = await getUserById(id);
+  if (!user) throw new Error("User creation failed");
+  return user;
+}
+
+export async function updateUserLanguage(id: string, language: "en" | "ar"): Promise<void> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    db.prepare("UPDATE users SET language = ?, updated_at = ? WHERE id = ?").run(language, current, id);
+  } else {
+    await db.prepare("UPDATE users SET language = ?, updated_at = ? WHERE id = ?").bind(language, current, id).run();
+  }
+}
+
+export async function updateUserSessionVersion(id: string, sessionVersion: number): Promise<void> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    db.prepare("UPDATE users SET session_version = ?, updated_at = ? WHERE id = ?").run(sessionVersion, current, id);
+  } else {
+    await db.prepare("UPDATE users SET session_version = ?, updated_at = ? WHERE id = ?").bind(sessionVersion, current, id).run();
+  }
+}
+
+// ===================== Settings =====================
+
+function getDefaultSettings(): StoreSettings {
   return {
-    id,
-    userId: input.userId,
-    name: input.name,
-    email: input.email,
-    message: input.message,
-    language: input.language,
-    emailSent: false,
-    createdAt: now,
+    instapayIpa: "",
+    instapayPhone: "",
+    supportEmail: "hikingcameleg@gmail.com",
+    instagramUrl: "https://instagram.com/hikingcameleg",
+    shippingFeeCents: 5000,
+    lowStockThreshold: 5,
+    pickupEnabled: false,
+    pickupLocationEn: "",
+    pickupLocationAr: "",
+    pickupHoursEn: "",
+    pickupHoursAr: "",
+    whatsappNumber: "",
+    announcementEnabled: false,
+    announcementTextEn: "",
+    announcementTextAr: "",
+    announcementLink: "",
+    announcementStyle: "bar",
+    announcementBgColor: "#3A462B",
+    announcementTextColor: "#F7F4EC",
+    promoCodeEnabled: true,
   };
 }
 
-export function markContactEmailSent(id: string): void {
-  getDb().prepare("UPDATE contact_messages SET email_sent = 1 WHERE id = ?").run(id);
+export async function getSettings(): Promise<StoreSettings> {
+  const db = await getDb();
+  const defaults = getDefaultSettings();
+  const validKeys = new Set(Object.keys(defaults) as (keyof StoreSettings)[]);
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT key, value FROM app_settings").all();
+    const settings: Record<string, string> = {};
+    for (const k of Object.keys(defaults)) {
+      const v = defaults[k as keyof StoreSettings];
+      settings[k] = typeof v === 'string' ? v : String(v);
+    }
+    for (const row of rows) {
+      const key = row.key as string;
+      if (validKeys.has(key as keyof StoreSettings)) {
+        settings[key] = row.value as string;
+      }
+    }
+    return settings as unknown as StoreSettings;
+  } else {
+    const rows = await db.prepare("SELECT key, value FROM app_settings").all();
+    const settings: Record<string, string> = {};
+    for (const k of Object.keys(defaults)) {
+      const v = defaults[k as keyof StoreSettings];
+      settings[k] = typeof v === 'string' ? v : String(v);
+    }
+    for (const row of rows) {
+      const key = row.key as string;
+      if (validKeys.has(key as keyof StoreSettings)) {
+        settings[key] = row.value as string;
+      }
+    }
+    return settings as unknown as StoreSettings;
+  }
 }
 
-export function toPublicUser(user: DbUser): User {
-  const { passwordHash: _passwordHash, sessionVersion: _sessionVersion, ...publicUser } = user;
-  void _passwordHash;
-  void _sessionVersion;
-  return publicUser;
+export async function updateSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
+  const db = await getDb();
+  const convertValue = (v: unknown): string | number => {
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    return v as string | number;
+  };
+  if (db instanceof DatabaseSync) {
+    for (const [key, value] of Object.entries(settings)) {
+      db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").run(key, convertValue(value));
+    }
+  } else {
+    for (const [key, value] of Object.entries(settings)) {
+      await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").bind(key, convertValue(value)).run();
+    }
+  }
+  return getSettings();
 }
 
-// Re-export the ContactMessageRow symbol for consumers importing from types.
-export type { ContactMessageRow as ContactMessage };
+export async function saveSetting(key: string, value: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").run(key, value);
+  } else {
+    await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").bind(key, value).run();
+  }
+}
+
+export async function getStoreControls(): Promise<StoreControl[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT key, value, updated_by, updated_at FROM store_controls").all();
+    return rows.map(row => ({
+      key: row.key as string,
+      value: row.value as string,
+      updatedBy: row.updated_by as string,
+      updatedAt: row.updated_at as string,
+    }));
+  } else {
+    const rows = await db.prepare("SELECT key, value, updated_by, updated_at FROM store_controls").all();
+    return rows.map(row => ({
+      key: row.key as string,
+      value: row.value as string,
+      updatedBy: row.updated_by as string,
+      updatedAt: row.updated_at as string,
+    }));
+  }
+}
+
+export async function updateStoreControls(controls: Partial<Record<string, string>>): Promise<StoreControl[]> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    for (const [key, value] of Object.entries(controls)) {
+      if (value === undefined) continue;
+      db.prepare("INSERT OR REPLACE INTO store_controls (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)").run(key, value, "api", current);
+    }
+  } else {
+    for (const [key, value] of Object.entries(controls)) {
+      if (value === undefined) continue;
+      await db.prepare("INSERT OR REPLACE INTO store_controls (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)").bind(key, value, "api", current).run();
+    }
+  }
+  return getStoreControls();
+}
+
+export async function setStoreControl(key: string, value: string, actorEmail?: string): Promise<void> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    db.prepare("INSERT OR REPLACE INTO store_controls (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)").run(key, value, actorEmail ?? "api", current);
+  } else {
+    await db.prepare("INSERT OR REPLACE INTO store_controls (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)").bind(key, value, actorEmail ?? "api", current).run();
+  }
+  if (actorEmail) {
+    await logActivity("controls_updated", `Updated ${key} to ${value}`, actorEmail, "api");
+  }
+}
+
+// ===================== Dashboard Stats =====================
+
+export async function getDashboardStats(lowStockThreshold: number): Promise<DashboardStats> {
+  const db = await getDb();
+
+  if (db instanceof DatabaseSync) {
+    const [ordersTotal, ordersToday, awaitingPayment, revenueCents, lowStock, usersTotal] = [
+      db.prepare("SELECT COUNT(*) as count FROM orders").get() as { count: number },
+      db.prepare("SELECT COUNT(*) as count FROM orders WHERE date(created_at) = date('now')").get() as { count: number },
+      db.prepare("SELECT COUNT(*) as count FROM orders WHERE payment_status = 'pending_verification'").get() as { count: number },
+      db.prepare("SELECT COALESCE(SUM(total_cents), 0) as total FROM orders WHERE payment_status = 'verified'").get() as { total: number },
+      db.prepare("SELECT COUNT(*) as count FROM products WHERE stock > 0 AND stock <= ? AND active = 1").get(lowStockThreshold) as { count: number },
+      db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'customer'").get() as { count: number },
+    ];
+
+    return {
+      ordersTotal: ordersTotal.count,
+      ordersToday: ordersToday.count,
+      awaitingPayment: awaitingPayment.count,
+      revenueCents: revenueCents.total,
+      lowStock: lowStock.count,
+      usersTotal: usersTotal.count,
+    };
+  } else {
+    const [ordersTotal, ordersToday, awaitingPayment, revenueCents, lowStock, usersTotal] = await Promise.all([
+      db.prepare("SELECT COUNT(*) as count FROM orders").bind().get() as Promise<{ count: number }>,
+      db.prepare("SELECT COUNT(*) as count FROM orders WHERE date(created_at) = date('now')").bind().get() as Promise<{ count: number }>,
+      db.prepare("SELECT COUNT(*) as count FROM orders WHERE payment_status = 'pending_verification'").bind().get() as Promise<{ count: number }>,
+      db.prepare("SELECT COALESCE(SUM(total_cents), 0) as total FROM orders WHERE payment_status = 'verified'").bind().get() as Promise<{ total: number }>,
+      db.prepare("SELECT COUNT(*) as count FROM products WHERE stock > 0 AND stock <= ? AND active = 1").bind(lowStockThreshold).get() as Promise<{ count: number }>,
+      db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'customer'").bind().get() as Promise<{ count: number }>,
+    ]);
+
+    return {
+      ordersTotal: ordersTotal.count,
+      ordersToday: ordersToday.count,
+      awaitingPayment: awaitingPayment.count,
+      revenueCents: revenueCents.total,
+      lowStock: lowStock.count,
+      usersTotal: usersTotal.count,
+    };
+  }
+}
+
+// ===================== Activity =====================
+
+export async function getActivity(limit: number = 10): Promise<{ id: string; action: string; detail: string; actorEmail: string | null; createdAt: string }[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT * FROM activity_log ORDER BY created_at DESC LIMIT ?").all(limit);
+    return rows.map(row => ({
+      id: row.id as string,
+      action: row.action as string,
+      detail: row.detail as string,
+      actorEmail: row.actor_email as string | null,
+      createdAt: row.created_at as string,
+    }));
+  } else {
+    const rows = await db.prepare("SELECT * FROM activity_log ORDER BY created_at DESC LIMIT ?").bind(limit).all();
+    return rows.map(row => ({
+      id: row.id as string,
+      action: row.action as string,
+      detail: row.detail as string,
+      actorEmail: row.actor_email as string | null,
+      createdAt: row.created_at as string,
+    }));
+  }
+}
+
+export async function logActivity(action: string, detail: string, actorEmail: string | null, ipAddress: string | null): Promise<void> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    db.prepare("INSERT INTO activity_log (id, action, detail, actor_email, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(uuidv4(), action, detail, actorEmail, ipAddress, current);
+  } else {
+    await db.prepare("INSERT INTO activity_log (id, action, detail, actor_email, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(uuidv4(), action, detail, actorEmail, ipAddress, current).run();
+  }
+}
+
+// ===================== Promo Codes =====================
+
+export async function getPromoCodeByCode(code: string): Promise<PromoCode | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM promo_codes WHERE code = ? AND active = 1").get(code);
+    if (!row) return null;
+    const promo = mapRowToPromoCode(row);
+    if (promo.expiresAt && new Date(promo.expiresAt) < new Date()) return null;
+    return promo;
+  } else {
+    const row = await db.prepare("SELECT * FROM promo_codes WHERE code = ? AND active = 1").bind(code).get();
+    if (!row) return null;
+    const promo = mapRowToPromoCode(row);
+    if (promo.expiresAt && new Date(promo.expiresAt) < new Date()) return null;
+    return promo;
+  }
+}
+
+export async function getPromoCode(code: string): Promise<PromoCode | null> {
+  return getPromoCodeByCode(code);
+}
+
+export async function validateAndUsePromoCode(code: string): Promise<{ promo: PromoCode; discountCents: number } | null> {
+  const promo = await getPromoCodeByCode(code);
+  if (!promo) return null;
+
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?").run(promo.id);
+  } else {
+    await db.prepare("UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?").bind(promo.id).run();
+  }
+
+  return { promo, discountCents: promo.discountType === "fixed" ? Math.round(promo.discountValue * 100) : Math.round(promo.discountValue * promo.discountValue / 100) };
+}
+
+interface CreatePromoCodeData {
+  code: string;
+  discountType: "percentage" | "fixed";
+  discountValue: number;
+  isActive: boolean;
+  expiresAt: string | null;
+  maxUses: number | null;
+  minOrderCents?: number;
+  startsAt?: string | null;
+  endsAt?: string | null;
+}
+
+export async function createPromoCode(data: CreatePromoCodeData): Promise<PromoCode> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+
+  const type = data.discountType === "percentage" ? "percent" : "fixed";
+  const value = data.discountValue;
+  const minOrderCents = data.minOrderCents ?? 0;
+  const maxUses = data.maxUses ?? null;
+  const startsAt = data.startsAt ?? null;
+  const endsAt = data.endsAt ?? null;
+  const active = data.isActive ? 1 : 0;
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO promo_codes (id, code, type, value, min_order_cents, max_uses, used_count, starts_at, ends_at, active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+    `).run(id, data.code, type, value, minOrderCents, maxUses, data.startsAt ?? null, data.endsAt ?? null, active, now(), now());
+  } else {
+    await db.prepare(`
+      INSERT INTO promo_codes (id, code, type, value, min_order_cents, max_uses, used_count, starts_at, ends_at, active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+    `).bind(id, data.code, type, value, minOrderCents, maxUses, data.startsAt ?? null, data.endsAt ?? null, active, now(), now()).run();
+  }
+
+  return getPromoCodeByCode(data.code) as Promise<PromoCode>;
+}
+
+export async function listPromoCodes(): Promise<PromoCode[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT * FROM promo_codes ORDER BY created_at DESC").all();
+    return rows.map(mapRowToPromoCode);
+  } else {
+    const rows = await db.prepare("SELECT * FROM promo_codes ORDER BY created_at DESC").all();
+    return rows.map(mapRowToPromoCode);
+  }
+}
+
+export async function updatePromoCode(id: string, data: Partial<PromoCode>): Promise<PromoCode> {
+  const db = await getDb();
+  const current = now();
+  const fields: string[] = [];
+  const params: (string | number | null)[] = [];
+
+  const allowedFields = ["code", "discountType", "discountValue", "isActive", "expiresAt", "maxUses", "usedCount"];
+  const fieldMap: Record<string, string> = {
+    code: "code",
+    discountType: "type",
+    discountValue: "value",
+    isActive: "active",
+    expiresAt: "ends_at",
+    maxUses: "max_uses",
+    usedCount: "used_count",
+  };
+
+  for (const [key, value] of Object.entries(data)) {
+    if (allowedFields.includes(key) && value !== undefined) {
+      const field = fieldMap[key] || key;
+      fields.push(`${field} = ?`);
+      if (key === "isActive") {
+        params.push(value ? 1 : 0);
+      } else if (key === "discountType") {
+        params.push(value === "percentage" ? "percent" : "fixed");
+      } else {
+        params.push(value === null ? null : (typeof value === "boolean" ? (value ? 1 : 0) : value));
+      }
+    }
+  }
+
+  if (fields.length === 0) {
+    throw new Error("No valid fields to update");
+  }
+
+  fields.push("updated_at = ?");
+  params.push(current);
+  params.push(id);
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`UPDATE promo_codes SET ${fields.join(", ")} WHERE id = ?`).run(...params);
+  } else {
+    await db.prepare(`UPDATE promo_codes SET ${fields.join(", ")} WHERE id = ?`).bind(...params).run();
+  }
+
+  const promo = await getPromoCodeByCode(id);
+  if (!promo) throw new Error("Promo code not found after update");
+  return promo;
+}
+
+export async function deletePromoCode(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM promo_codes WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM promo_codes WHERE id = ?").bind(id).run();
+  }
+}
+
+// ===================== Shipping Zones =====================
+
+export async function getShippingZone(id: string): Promise<any> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM shipping_zones WHERE id = ?").get(id);
+    return row || null;
+  } else {
+    const row = await db.prepare("SELECT * FROM shipping_zones WHERE id = ?").bind(id).get();
+    return row || null;
+  }
+}
+
+export async function getShippingZoneByCode(code: string): Promise<any> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM shipping_zones WHERE code = ?").get(code);
+    return row || null;
+  } else {
+    const row = await db.prepare("SELECT * FROM shipping_zones WHERE code = ?").bind(code).get();
+    return row || null;
+  }
+}
+
+export async function listShippingZones(options: { activeOnly?: boolean } = {}): Promise<any[]> {
+  const db = await getDb();
+  const { activeOnly = false } = options;
+  let sql = "SELECT * FROM shipping_zones WHERE 1=1";
+  const params: (string | number)[] = [];
+
+  if (activeOnly) {
+    sql += " AND active = 1";
+  }
+
+  sql += " ORDER BY sort_order";
+
+  if (db instanceof DatabaseSync) {
+    const stmt = db.prepare(sql);
+    const rows = params.length ? stmt.all(...params) : stmt.all();
+    return rows;
+  } else {
+    const stmt = db.prepare(sql);
+    if (params.length) stmt.bind(...params);
+    const rows = await stmt.all();
+    return rows;
+  }
+}
+
+export async function createShippingZone(data: { nameEn: string; nameAr: string; code: string; feeCents: number; active?: boolean; sortOrder?: number }): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO shipping_zones (id, name_en, name_ar, code, fee_cents, active, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, data.nameEn, data.nameAr, data.code, data.feeCents, data.active ? 1 : 0, data.sortOrder ?? 0, current, current);
+  } else {
+    await db.prepare(`
+      INSERT INTO shipping_zones (id, name_en, name_ar, code, fee_cents, active, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(id, data.nameEn, data.nameAr, data.code, data.feeCents, data.active ? 1 : 0, data.sortOrder ?? 0, current, current).run();
+  }
+  return getShippingZone(id);
+}
+
+export async function updateShippingZone(id: string, data: Partial<{ nameEn: string; nameAr: string; code: string; feeCents: number; active: boolean; sortOrder: number }>): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  const fields: string[] = [];
+  const params: (string | number | null)[] = [];
+
+  const allowedFields = ["nameEn", "nameAr", "code", "feeCents", "active", "sortOrder"];
+  const fieldMap: Record<string, string> = {
+    nameEn: "name_en",
+    nameAr: "name_ar",
+    code: "code",
+    feeCents: "fee_cents",
+    active: "active",
+    sortOrder: "sort_order",
+  };
+
+  for (const [key, value] of Object.entries(data)) {
+    if (allowedFields.includes(key) && value !== undefined) {
+      fields.push(`${fieldMap[key]} = ?`);
+      params.push(value === null ? null : (typeof value === "boolean" ? (value ? 1 : 0) : value));
+    }
+  }
+
+  if (fields.length === 0) {
+    const existing = await getShippingZone(id);
+    if (!existing) throw new Error("Shipping zone not found");
+    return existing;
+  }
+
+  fields.push("updated_at = ?");
+  params.push(current);
+  params.push(id);
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`UPDATE shipping_zones SET ${fields.join(", ")} WHERE id = ?`).run(...params);
+  } else {
+    await db.prepare(`UPDATE shipping_zones SET ${fields.join(", ")} WHERE id = ?`).bind(...params).run();
+  }
+
+  const zone = await getShippingZone(id);
+  if (!zone) throw new Error("Shipping zone not found after update");
+  return zone;
+}
+
+export async function deleteShippingZone(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM shipping_zones WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM shipping_zones WHERE id = ?").bind(id).run();
+  }
+}
+
+// ===================== Users =====================
+
+export async function listUsers(options: { role?: string; limit?: number; offset?: number } = {}): Promise<any[]> {
+  const db = await getDb();
+  const { role, limit, offset } = options;
+
+  let sql = "SELECT * FROM users WHERE 1=1";
+  const params: (string | number)[] = [];
+
+  if (role) {
+    sql += " AND role = ?";
+    params.push(role);
+  }
+
+  sql += " ORDER BY created_at DESC";
+
+  if (limit) {
+    sql += " LIMIT ?";
+    params.push(limit);
+  }
+  if (offset) {
+    sql += " OFFSET ?";
+    params.push(offset);
+  }
+
+  if (db instanceof DatabaseSync) {
+    const stmt = db.prepare(sql);
+    const rows = params.length ? stmt.all(...params) : stmt.all();
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id as string,
+      email: row.email as string,
+      passwordHash: row.password_hash as string | null,
+      name: row.name as string,
+      phone: row.phone as string | null,
+      role: row.role as "client" | "admin",
+      language: row.language as "en" | "ar",
+      provider: row.provider as "credentials" | "google",
+      sessionVersion: row.session_version as number,
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+    }));
+  } else {
+    const stmt = db.prepare(sql);
+    if (params.length) stmt.bind(...params);
+    const rows = await stmt.all();
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id as string,
+      email: row.email as string,
+      passwordHash: row.password_hash as string | null,
+      name: row.name as string,
+      phone: row.phone as string | null,
+      role: row.role as "client" | "admin",
+      language: row.language as "en" | "ar",
+      provider: row.provider as "credentials" | "google",
+      sessionVersion: row.session_version as number,
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+    }));
+  }
+}
+
+// ===================== Admin Users =====================
+
+export async function getAdminUserByEmail(email: string): Promise<any> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM admin_users WHERE email = ? COLLATE NOCASE").get(email);
+    return row || null;
+  } else {
+    const row = await db.prepare("SELECT * FROM admin_users WHERE email = ? COLLATE NOCASE").bind(email).get();
+    return row || null;
+  }
+}
+
+export async function listAdminUsers(): Promise<any[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT * FROM admin_users ORDER BY created_at DESC").all();
+    return rows;
+  } else {
+    const rows = await db.prepare("SELECT * FROM admin_users ORDER BY created_at DESC").all();
+    return rows;
+  }
+}
+
+export async function createAdminUser(data: { email: string; name: string; passwordHash: string; role: string; createdBy: string }): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO admin_users (id, email, name, password_hash, role, active, session_version, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)
+    `).run(id, data.email, data.name, data.passwordHash, data.role, data.createdBy, current, current);
+  } else {
+    await db.prepare(`
+      INSERT INTO admin_users (id, email, name, password_hash, role, active, session_version, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)
+    `).bind(id, data.email, data.name, data.passwordHash, data.role, data.createdBy, current, current).run();
+  }
+  return { id, ...data, active: 1, sessionVersion: 1, createdAt: current, updatedAt: current };
+}
+
+export async function updateAdminUser(id: string, data: Partial<{ email: string; name: string; passwordHash: string; role: string; active: boolean }>): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  const fields: string[] = [];
+  const params: (string | number | null)[] = [];
+
+  const allowedFields = ["email", "name", "passwordHash", "role", "active"];
+  const fieldMap: Record<string, string> = {
+    email: "email",
+    name: "name",
+    passwordHash: "password_hash",
+    role: "role",
+    active: "active",
+  };
+
+  for (const [key, value] of Object.entries(data)) {
+    if (["email", "name", "passwordHash", "role", "active"].includes(key) && value !== undefined) {
+      fields.push(`${key === "passwordHash" ? "password_hash" : key === "active" ? "active" : key} = ?`);
+      params.push(value === null ? null : (typeof value === "boolean" ? (value ? 1 : 0) : value));
+    }
+  }
+
+  if (fields.length === 0) {
+    const existing = await getAdminUserById(id);
+    if (!existing) throw new Error("Admin user not found");
+    return existing;
+  }
+
+  fields.push("updated_at = ?");
+  params.push(current);
+  params.push(id);
+
+  if (db instanceof DatabaseSync) {
+    db.prepare(`UPDATE admin_users SET ${fields.join(", ")} WHERE id = ?`).run(...params);
+  } else {
+    await db.prepare(`UPDATE admin_users SET ${fields.join(", ")} WHERE id = ?`).bind(...params).run();
+  }
+
+  const admin = await getAdminUserById(id);
+  if (!admin) throw new Error("Admin user not found after update");
+  return admin;
+}
+
+export async function getAdminUserById(id: string): Promise<any> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM admin_users WHERE id = ?").get(id);
+    return row || null;
+  } else {
+    const row = await db.prepare("SELECT * FROM admin_users WHERE id = ?").bind(id).get();
+    return row || null;
+  }
+}
+
+export async function deleteAdminUser(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM admin_users WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM admin_users WHERE id = ?").bind(id).run();
+  }
+}
+
+export async function revokeAdminUserSessions(email: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("UPDATE admin_users SET session_version = session_version + 1 WHERE email = ? COLLATE NOCASE").run(email);
+  } else {
+    await db.prepare("UPDATE admin_users SET session_version = session_version + 1 WHERE email = ? COLLATE NOCASE").bind(email).run();
+  }
+}
+
+export async function logActivityWithContext(action: string, detail: string, actorEmail: string, ipAddress: string): Promise<void> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+  if (db instanceof DatabaseSync) {
+    db.prepare("INSERT INTO activity_log (id, action, detail, actor_email, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, action, detail, actorEmail, ipAddress, current);
+  } else {
+    await db.prepare("INSERT INTO activity_log (id, action, detail, actor_email, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, action, detail, actorEmail, ipAddress, current).run();
+  }
+}
+
+// ===================== Pre-Orders =====================
+
+export async function listPreOrdersByUser(userId: string): Promise<any[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT * FROM pre_orders WHERE user_id = ? ORDER BY created_at DESC").all(userId);
+    return rows;
+  } else {
+    const rows = await db.prepare("SELECT * FROM pre_orders WHERE user_id = ? ORDER BY created_at DESC").bind(userId).all();
+    return rows;
+  }
+}
+
+export async function listPreOrders(options: { status?: string; limit?: number; offset?: number } = {}): Promise<any[]> {
+  const db = await getDb();
+  const { status, limit, offset } = options;
+
+  let sql = "SELECT * FROM pre_orders WHERE 1=1";
+  const params: (string | number)[] = [];
+
+  if (status) {
+    sql += " AND status = ?";
+    params.push(status);
+  }
+
+  sql += " ORDER BY created_at DESC";
+
+  if (limit) {
+    sql += " LIMIT ?";
+    params.push(limit);
+  }
+  if (offset) {
+    sql += " OFFSET ?";
+    params.push(offset);
+  }
+
+  if (db instanceof DatabaseSync) {
+    const stmt = db.prepare(sql);
+    const rows = params.length ? stmt.all(...params) : stmt.all();
+    return rows;
+  } else {
+    const stmt = db.prepare(sql);
+    if (params.length) stmt.bind(...params);
+    const rows = await stmt.all();
+    return rows;
+  }
+}
+
+export async function createPreOrder(data: any): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO pre_orders (id, user_id, kind, product_id, full_name, email, phone, budget, details, language, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)
+    `).run(id, data.userId, data.kind, data.productId ?? null, data.fullName, data.email, data.phone, data.budget ?? null, data.details, data.language ?? "en", current, current);
+  } else {
+    await db.prepare(`
+      INSERT INTO pre_orders (id, user_id, kind, product_id, full_name, email, phone, budget, details, language, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)
+    `).bind(id, data.userId, data.kind, data.productId ?? null, data.fullName, data.email, data.phone, data.budget ?? null, data.details, data.language ?? "en", current, current).run();
+  }
+  return { id, ...data, status: 'submitted', createdAt: current };
+}
+
+export async function getPreOrderById(id: string): Promise<any> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare("SELECT * FROM pre_orders WHERE id = ?").get(id);
+    return row || null;
+  } else {
+    const row = await db.prepare("SELECT * FROM pre_orders WHERE id = ?").bind(id).get();
+    return row || null;
+  }
+}
+
+export async function updatePreOrderStatus(id: string, status: string, note?: string): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    db.prepare("UPDATE pre_orders SET status = ?, updated_at = ? WHERE id = ?").run(status, current, id);
+  } else {
+    await db.prepare("UPDATE pre_orders SET status = ?, updated_at = ? WHERE id = ?").bind(status, current, id).run();
+  }
+  return getPreOrderById(id);
+}
+
+// ===================== Contact Messages =====================
+
+export async function createContactMessage(data: { name: string; email: string; message: string }): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  const id = uuidv4();
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO contact_messages (id, name, email, message, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(id, data.name, data.email, data.message, current);
+  } else {
+    await db.prepare(`
+      INSERT INTO contact_messages (id, name, email, message, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(id, data.name, data.email, data.message, current).run();
+  }
+  return { id, ...data, createdAt: current };
+}
+
+export async function markContactEmailSent(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("UPDATE contact_messages SET email_sent = 1, sent_at = ? WHERE id = ?").run(now(), id);
+  } else {
+    await db.prepare("UPDATE contact_messages SET email_sent = 1, sent_at = ? WHERE id = ?").bind(now(), id).run();
+  }
+}
+
+export async function getAllStoreControls(): Promise<any[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare("SELECT key, value FROM store_controls").all();
+    return rows.map(row => ({ key: row.key, value: row.value }));
+  } else {
+    const rows = await db.prepare("SELECT key, value FROM store_controls").all();
+    return rows.map(row => ({ key: row.key, value: row.value }));
+  }
+}
+
+// ===================== Helpers =====================
+
+export function toPublicUser(user: any): any {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    language: user.language,
+  };
+}
+

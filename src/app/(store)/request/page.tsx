@@ -5,8 +5,8 @@ import { PreOrderRequestPage } from "@/components/store/preorder-request";
 export const metadata: Metadata = { title: "Pre-order & Custom Gear Request" };
 
 export default async function RequestPage() {
-  const products = listProducts({ activeOnly: true });
-  const settings = getSettings();
+  const products = await listProducts({ activeOnly: true });
+  const settings = await getSettings();
 
   return (
     <main className="min-h-screen bg-cream pt-16 pb-12">

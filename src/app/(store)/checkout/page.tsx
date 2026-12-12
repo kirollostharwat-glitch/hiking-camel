@@ -7,11 +7,11 @@ export const metadata: Metadata = { title: "Checkout" };
 
 export default async function CheckoutPage() {
   const session = await requirePageUser("/checkout");
-  const user = getUserById(session.id);
-  const settings = getSettings();
-  const products = listProducts({ activeOnly: true });
-  const zones = listShippingZones({ activeOnly: true });
-  const controls = getAllStoreControls();
+  const user = await getUserById(session.id);
+  const settings = await getSettings();
+  const products = await listProducts({ activeOnly: true });
+  const zones = await listShippingZones({ activeOnly: true });
+  const controls = await getAllStoreControls();
 
   return (
     <CheckoutForm

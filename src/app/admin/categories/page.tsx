@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminCategoriesPage() {
   const user = await requirePageAdmin();
-  const categories = listCategories({ activeOnly: false });
+  const categories = await listCategories();
 
   return (
     <CategoriesManager

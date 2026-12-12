@@ -13,7 +13,7 @@ import {
   parseJson,
 } from "@/lib/security";
 import { productSchema, validate, type ProductInput } from "@/lib/validation";
-import type { Category } from "@/lib/types";
+import type { CategorySlug } from "@/lib/types";
 
 export const runtime = "nodejs";
 
@@ -24,7 +24,13 @@ function normaliseProduct(data: ProductInput) {
   const descriptionEn = data.descriptionEn || data.descriptionAr;
   const descriptionAr = data.descriptionAr || data.descriptionEn;
 
+  // Generate slug from titleEn
+  const slug = titleEn.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+  const id = data.id || crypto.randomUUID();
+
   return {
+    id,
+    slug,
     titleEn,
     titleAr,
     descriptionEn,
@@ -34,7 +40,7 @@ function normaliseProduct(data: ProductInput) {
     discountPriceCents: data.discountPrice !== undefined && data.discountPrice !== null ? Math.round(data.discountPrice * 100) : null,
     stock: data.stock,
     lowStockThreshold: data.lowStockThreshold !== undefined && data.lowStockThreshold !== null ? data.lowStockThreshold : null,
-    category: data.category as Category,
+    category: data.category as CategorySlug,
     imageUrl: data.imageUrl || "/brand/logo-emblem.jpg",
     active: data.active ?? true,
     preorderEnabled: data.preorderEnabled ?? false,
@@ -48,6 +54,10 @@ function normaliseProduct(data: ProductInput) {
     specMaterialAr: data.specMaterialAr,
     specSizeNotesEn: data.specSizeNotesEn,
     specSizeNotesAr: data.specSizeNotesAr,
+    discountType: "none" as const,
+    discountValue: 0,
+    discountStartsAt: null,
+    discountEndsAt: null,
   };
 }
 
@@ -56,7 +66,7 @@ export async function GET(request: Request) {
     await requireApiAdmin();
     const { searchParams } = new URL(request.url);
     if (searchParams.get("list") === "1") {
-      const products = listProducts().map((p) => ({
+      const products = (await listProducts()).map((p) => ({
         id: p.id,
         titleEn: p.titleEn,
         titleAr: p.titleAr,
@@ -65,7 +75,7 @@ export async function GET(request: Request) {
       }));
       return NextResponse.json({ products }, { headers: { "Cache-Control": "no-store" } });
     }
-    return NextResponse.json({ products: listProducts() }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ products: await listProducts() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
@@ -80,12 +90,14 @@ export async function POST(request: Request) {
 
     const body = await parseJson<unknown>(request);
     const data = validate(productSchema, body);
-    const product = createProduct(normaliseProduct(data));
+    const product = await createProduct(normaliseProduct(data));
 
-    logActivity("product_created", `Product created: ${product.titleEn}`, {
-      id: admin.id,
-      email: admin.email,
-    });
+    logActivity(
+      "product_created",
+      `Product created: ${product.titleEn}`,
+      admin.email,
+      "api",
+    );
     after(async () => {
       await syncProductToSheet(product);
     });

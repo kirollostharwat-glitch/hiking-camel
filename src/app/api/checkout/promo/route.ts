@@ -27,13 +27,13 @@ export async function POST(request: Request) {
     }
 
     const normalizedCode = code.trim().toUpperCase();
-    const settings = getSettings();
+    const settings = await getSettings();
 
     if (!settings.promoCodeEnabled) {
       throw new ApiError(400, "checkout.promoInvalid");
     }
 
-    const promoCode = getPromoCodeByCode(normalizedCode);
+    const promoCode = await getPromoCodeByCode(normalizedCode);
     if (!promoCode) {
       throw new ApiError(400, "checkout.promoInvalid");
     }

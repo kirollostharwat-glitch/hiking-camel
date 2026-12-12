@@ -24,7 +24,7 @@ export default async function AdminOrdersPage({
 
   return (
     <OrdersManager
-      initialOrders={listAllOrdersWithItems()}
+      initialOrders={await listAllOrdersWithItems()}
       initialStatus={status}
       initialPayment={payment}
     />

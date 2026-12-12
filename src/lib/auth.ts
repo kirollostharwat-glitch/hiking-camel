@@ -12,7 +12,7 @@ import {
 } from "./constants";
 import { getUserById, getAdminUserByEmail } from "./repo";
 import { ApiError, getAppOrigin } from "./security";
-import type { AdminRole, DbUser, Language, SessionUser } from "./types";
+import type { AdminRole, DbUser, Language, SessionUser, User } from "./types";
 
 function getSecretKey(): Uint8Array {
   const secret = process.env.AUTH_SECRET;
@@ -43,7 +43,7 @@ export function shouldUseSecureCookies(): boolean {
   }
 }
 
-export async function createSessionToken(user: DbUser): Promise<string> {
+export async function createSessionToken(user: User): Promise<string> {
   return new SignJWT({ role: user.role, ver: user.sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
@@ -96,13 +96,13 @@ async function loadSession(): Promise<SessionUser | null> {
     if (!payload.sub || typeof payload.sub !== "string") return null;
     if (typeof payload.ver !== "number") return null;
 
-    const user = getUserById(payload.sub);
+    const user = await getUserById(payload.sub);
     if (!user) return null;
     if (user.sessionVersion !== payload.ver) return null;
 
     // For admin users, also check admin_users table session_version
     if (user.role === "admin") {
-      const adminUser = getAdminUserByEmail(user.email);
+      const adminUser = await getAdminUserByEmail(user.email);
       if (adminUser && adminUser.sessionVersion !== payload.ver) return null;
       if (adminUser && !adminUser.active) return null;
     }
@@ -141,20 +141,20 @@ export async function requireApiAdmin(): Promise<SessionUser> {
 
 export async function requireApiOwner(): Promise<SessionUser> {
   const user = await requireApiAdmin();
-  const adminUser = getAdminUserByEmail(user.email);
+  const adminUser = await getAdminUserByEmail(user.email);
   if (!adminUser || adminUser.role !== "owner") throw new ApiError(403, "errors.forbidden");
   return user;
 }
 
 export async function requireApiManagerOrOwner(): Promise<SessionUser> {
   const user = await requireApiAdmin();
-  const adminUser = getAdminUserByEmail(user.email);
+  const adminUser = await getAdminUserByEmail(user.email);
   if (!adminUser || !["owner", "manager"].includes(adminUser.role)) throw new ApiError(403, "errors.forbidden");
   return user;
 }
 
-export function getAdminRoleFromSession(user: SessionUser): AdminRole | null {
-  const adminUser = getAdminUserByEmail(user.email);
+export async function getAdminRoleFromSession(user: SessionUser): Promise<AdminRole | null> {
+  const adminUser = await getAdminUserByEmail(user.email);
   return adminUser?.role ?? null;
 }
 

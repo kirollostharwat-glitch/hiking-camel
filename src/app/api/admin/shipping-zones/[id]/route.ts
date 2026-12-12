@@ -30,7 +30,7 @@ export async function PATCH(
 
     const body = await parseJson<unknown>(request);
     const data = validate(shippingZoneSchema, body);
-    const zone = updateShippingZone(id, {
+    const zone = await updateShippingZone(id, {
       nameEn: data.nameEn,
       nameAr: data.nameAr,
       feeCents: Math.round(data.fee * 100),
@@ -42,7 +42,8 @@ export async function PATCH(
     logActivity(
       "shipping_zone_updated",
       `Shipping zone updated: ${zone.nameEn} — ${zone.feeCents / 100} EGP`,
-      { id: admin.id, email: admin.email },
+      admin.email,
+      "api",
     );
 
     return NextResponse.json(
@@ -65,14 +66,16 @@ export async function DELETE(
     const { id } = await context.params;
     enforceRateLimit("admin-shipping-zone", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const zone = getShippingZone(id);
+    const zone = await getShippingZone(id);
     if (!zone) throw new ApiError(404, "errors.notFound");
     deleteShippingZone(id);
 
-    logActivity("shipping_zone_deleted", `Shipping zone deleted: ${zone.nameEn}`, {
-      id: admin.id,
-      email: admin.email,
-    });
+    logActivity(
+      "shipping_zone_deleted",
+      `Shipping zone deleted: ${zone.nameEn}`,
+      admin.email,
+      "api",
+    );
 
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

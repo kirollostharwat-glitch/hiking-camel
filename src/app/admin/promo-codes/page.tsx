@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminPromoCodesPage() {
   const user = await requirePageAdmin();
-  const promoCodes = listPromoCodes({ activeOnly: false });
+  const promoCodes = await listPromoCodes();
 
   return <PromoCodesManager initialPromoCodes={promoCodes} user={user} />;
 }

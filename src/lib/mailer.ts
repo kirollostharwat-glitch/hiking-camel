@@ -1,5 +1,4 @@
-import nodemailer, { type Transporter } from "nodemailer";
-import { logActivity } from "./db";
+import { logActivity } from "./repo";
 import { BRAND } from "./constants";
 
 type Attachment = {
@@ -17,69 +16,89 @@ export type MailInput = {
   attachments?: Attachment[];
 };
 
-const globalForMailer = globalThis as unknown as { __hcTransporter?: Transporter };
+const RESEND_API_URL = "https://api.resend.com/emails";
 
-export function isEmailConfigured(): boolean {
-  return Boolean(process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.trim());
+function getResendApiKey(): string | null {
+  // In Cloudflare, use RESEND_API_KEY from secrets
+  // In local dev, use RESEND_API_KEY from .env
+  return process.env.RESEND_API_KEY?.trim() || null;
 }
 
-function getTransporter(): Transporter | null {
-  if (!isEmailConfigured()) return null;
-  if (globalForMailer.__hcTransporter) return globalForMailer.__hcTransporter;
+function getFromEmail(): string | null {
+  return process.env.EMAIL_FROM?.trim() || process.env.GMAIL_USER?.trim() || null;
+}
 
-  const transporter = nodemailer.createTransport({
-    host: "smtp.gmail.com",
-    port: 465,
-    secure: true,
-    auth: {
-      user: process.env.GMAIL_USER!.trim(),
-      pass: process.env.GMAIL_APP_PASSWORD!.trim(),
-    },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-    pool: true,
-    maxConnections: 2,
-    maxMessages: 50,
-  });
-
-  globalForMailer.__hcTransporter = transporter;
-  return transporter;
+export function isEmailConfigured(): boolean {
+  return Boolean(getResendApiKey() && getFromEmail());
 }
 
 /**
- * Every email is best-effort: a Gmail outage must never break a signup or an
- * order. Failures are logged to the admin activity feed instead of thrown.
+ * Send email via Resend API (works in Cloudflare Workers and Node.js)
+ * Falls back to console logging if not configured.
  */
 export async function sendEmail(input: MailInput): Promise<boolean> {
   const to = input.to.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return false;
 
-  const transporter = getTransporter();
-  if (!transporter) {
-    console.info(`[hiking-camel] Email skipped (SMTP not configured): "${input.subject}" -> ${to}`);
+  const apiKey = getResendApiKey();
+  const fromEmail = getFromEmail();
+
+  if (!apiKey || !fromEmail) {
+    console.info(`[hiking-camel] Email skipped (Resend not configured): "${input.subject}" -> ${to}`);
     return false;
   }
 
   const subject = input.subject.replace(/[\r\n]+/g, " ").slice(0, 200);
-  const fromUser = process.env.GMAIL_USER!.trim();
-  const fromName = BRAND.nameEn;
 
   try {
-    await transporter.sendMail({
-      from: `"${fromName}" <${fromUser}>`,
+    const body: Record<string, unknown> = {
+      from: `${BRAND.nameEn} <${fromEmail}>`,
       to,
       subject,
       html: input.html,
       text: input.text,
-      replyTo: input.replyTo,
-      attachments: input.attachments,
-      headers: { "X-Entity-Ref-ID": crypto.randomUUID() },
+    };
+
+    if (input.replyTo) {
+      body.reply_to = input.replyTo;
+    }
+
+    if (input.attachments && input.attachments.length > 0) {
+      body.attachments = input.attachments.map(a => ({
+        filename: a.filename,
+        content: a.content.toString("base64"),
+        contentType: a.contentType || "application/octet-stream",
+      }));
+    }
+
+    const response = await fetch(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
     });
+
+    if (!response.ok) {
+      const error = await response.text();
+      console.error(`[hiking-camel] Resend API error: ${response.status} ${error}`);
+      await logActivity("email_failed", `Resend API error: ${subject} (${response.status})`, null, null);
+      return false;
+    }
+
     return true;
   } catch (error) {
     console.error(`[hiking-camel] Email failed: "${subject}" -> ${to}`, error);
-    logActivity("email_failed", `Email delivery failed: ${subject}`);
+    await logActivity("email_failed", `Email delivery failed: ${subject}`, null, null);
     return false;
   }
+}
+
+/**
+ * Legacy SMTP check - kept for admin UI compatibility
+ * @deprecated Use isEmailConfigured() instead
+ */
+export function isSmtpConfigured(): boolean {
+  return isEmailConfigured();
 }

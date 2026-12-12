@@ -9,7 +9,7 @@ import { ApiClientError, apiFetch } from "@/lib/client-api";
 import { formatEGP, localizedTitle } from "@/lib/format";
 import { CATEGORIES, RATE_LIMITS } from "@/lib/constants";
 import { categoryLabel } from "@/lib/labels";
-import type { Category, Product } from "@/lib/types";
+import type { Product } from "@/lib/types";
 
 type PreOrderForm = {
   kind: "product" | "custom";

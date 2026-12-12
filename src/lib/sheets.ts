@@ -361,9 +361,7 @@ export async function removeProductFromSheet(productId: string): Promise<boolean
 
 export async function syncOrderToSheet(order: Order): Promise<boolean> {
   return safeSync(async () => {
-    const items = order.items
-      .map((item) => `${item.titleEn} × ${item.quantity}`)
-      .join(" | ");
+    const items = order.items?.map((item) => `${item.titleEn} × ${item.quantity}`).join(" | ") ?? "";
     const receiptLink =
       order.receiptPath && order.paymentMethod === "instapay"
         ? buildReceiptReviewUrl(order.id)

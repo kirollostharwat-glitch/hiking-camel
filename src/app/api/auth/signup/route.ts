@@ -26,16 +26,17 @@ export async function POST(request: Request) {
 
     enforceRateLimit("signup-account", request, RATE_LIMITS.signup, data.email);
 
-    const existing = getUserByEmail(data.email);
+    const existing = await getUserByEmail(data.email);
     if (existing) throw new ApiError(409, "errors.emailInUse", { fields: { email: "errors.emailInUse" } });
 
     const passwordHash = await hashPassword(data.password);
     let user;
     try {
-      user = createUser({
+      user = await createUser({
         email: data.email,
         name: data.name,
         phone: data.phone,
+        role: "client",
         passwordHash,
         language: data.language,
         provider: "credentials",
@@ -47,7 +48,12 @@ export async function POST(request: Request) {
       throw error;
     }
 
-    logActivity("user_signup", `New client account: ${user.email}`, { id: user.id, email: user.email });
+    logActivity(
+      "user_signup",
+      `New client account: ${user.email}`,
+      user.email,
+      "api",
+    );
     if (data.language !== user.language) updateUserLanguage(user.id, data.language);
 
     const token = await createSessionToken({
@@ -67,7 +73,7 @@ export async function POST(request: Request) {
     attachLanguageCookie(response, data.language);
 
     after(async () => {
-      const settings = getSettings();
+      const settings = await getSettings();
       await Promise.allSettled([
         sendWelcomeEmail(user, data.language, settings),
         syncUserToSheet(user),

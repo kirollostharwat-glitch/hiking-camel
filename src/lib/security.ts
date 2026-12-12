@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { getDb } from "./db";
+import { getDb, getDbSync, isCloudflareEnv } from "./db";
 
 /* ── Errors ─────────────────────────────────────────────────────────────── */
 
@@ -157,8 +157,10 @@ export function assertSameOrigin(request: Request): void {
   }
 }
 
-/* ── Rate limiting (SQLite-backed, per IP + bucket) ─────────────────────── */
+/* ── Rate limiting (hybrid: in-memory for Cloudflare, SQLite for local) ────── */
 
+// In-memory rate limit store for Cloudflare (per instance)
+const memoryRateLimits = new Map<string, { count: number; resetAt: number }>();
 let lastCleanup = 0;
 
 export function enforceRateLimit(
@@ -174,38 +176,75 @@ export function enforceRateLimit(
   const key = `${bucket}:${ipHash}${extra}`;
   const now = Date.now();
   const resetAt = now + limit.windowMs;
-  const db = getDb();
 
-  if (now - lastCleanup > 5 * 60_000) {
-    lastCleanup = now;
-    try {
-      db.prepare("DELETE FROM rate_limits WHERE reset_at < ?").run(now);
-    } catch {
-      // Best effort only.
+  const isCloudflare = isCloudflareEnv();
+
+  if (isCloudflare) {
+    // Cloudflare: use in-memory Map
+    const now = Date.now();
+    
+    // Cleanup old entries periodically
+    if (now - lastCleanup > 5 * 60_000) {
+      lastCleanup = now;
+      for (const [k, v] of memoryRateLimits.entries()) {
+        if (v.resetAt < now) memoryRateLimits.delete(k);
+      }
     }
+
+    const existing = memoryRateLimits.get(key);
+    if (existing && existing.resetAt > Date.now()) {
+      existing.count += 1;
+    } else {
+      memoryRateLimits.set(key, { count: 1, resetAt });
+    }
+
+    const entry = memoryRateLimits.get(key)!;
+    if (entry.count > limit.points) {
+      const retryAfter = Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000));
+      throw new ApiError(429, "errors.rateLimited", { retryAfter });
+    }
+
+    return {
+      remaining: Math.max(0, limit.points - entry.count),
+      resetAt: entry.resetAt,
+    };
+  } else {
+    // Local: use SQLite database
+    const db = getDbSync();
+    const now = Date.now();
+    const resetAt = now + limit.windowMs;
+
+    if (now - lastCleanup > 5 * 60_000) {
+      lastCleanup = now;
+      try {
+        db.prepare("DELETE FROM rate_limits WHERE reset_at < ?").run(now);
+      } catch {
+        // Best effort only.
+      }
+    }
+
+    const row = db
+      .prepare(
+        `INSERT INTO rate_limits (key, count, reset_at) VALUES (?, 1, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           count = CASE WHEN rate_limits.reset_at <= ? THEN 1 ELSE rate_limits.count + 1 END,
+           reset_at = CASE WHEN rate_limits.reset_at <= ? THEN ? ELSE rate_limits.reset_at END
+         RETURNING count, reset_at`,
+      )
+      .get(key, resetAt, now, now, resetAt) as { count: number; reset_at: number } | undefined;
+
+    if (!row) throw new ApiError(500, "errors.generic");
+
+    if (row.count > limit.points) {
+      const retryAfter = Math.max(1, Math.ceil((row.reset_at - now) / 1000));
+      throw new ApiError(429, "errors.rateLimited", { retryAfter });
+    }
+
+    return {
+      remaining: Math.max(0, limit.points - row.count),
+      resetAt: row.reset_at,
+    };
   }
-
-  const row = db
-    .prepare(
-      `INSERT INTO rate_limits (key, count, reset_at) VALUES (?, 1, ?)
-       ON CONFLICT(key) DO UPDATE SET
-         count = CASE WHEN rate_limits.reset_at <= ? THEN 1 ELSE rate_limits.count + 1 END,
-         reset_at = CASE WHEN rate_limits.reset_at <= ? THEN ? ELSE rate_limits.reset_at END
-       RETURNING count, reset_at`,
-    )
-    .get(key, resetAt, now, now, resetAt) as { count: number; reset_at: number } | undefined;
-
-  if (!row) throw new ApiError(500, "errors.generic");
-
-  if (row.count > limit.points) {
-    const retryAfter = Math.max(1, Math.ceil((row.reset_at - now) / 1000));
-    throw new ApiError(429, "errors.rateLimited", { retryAfter });
-  }
-
-  return {
-    remaining: Math.max(0, limit.points - row.count),
-    resetAt: row.reset_at,
-  };
 }
 
 /* ── Constant-time comparison helper ────────────────────────────────────── */

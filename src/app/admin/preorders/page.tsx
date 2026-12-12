@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminPreOrdersPage() {
   await requirePageAdmin();
-  return <PreOrdersManager initialPreOrders={listPreOrders({})} />;
+  return <PreOrdersManager initialPreOrders={await listPreOrders({})} />;
 }

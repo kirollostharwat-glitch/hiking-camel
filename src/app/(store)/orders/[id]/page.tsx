@@ -16,7 +16,7 @@ export default async function OrderDetailPage({
   const user = await getSessionUser();
   if (!user) redirect("/login?next=%2Forders");
   const { id } = await params;
-  const order = getOrderById(id);
+  const order = await getOrderById(id);
   if (!order) notFound();
   if (order.userId !== user.id && user.role !== "admin") notFound();
   const { placed } = await searchParams;
@@ -24,8 +24,8 @@ export default async function OrderDetailPage({
   return (
     <OrderDetail
       order={order}
-      products={listProducts({ activeOnly: true })}
-      settings={getSettings()}
+      products={await listProducts({ activeOnly: true })}
+      settings={await getSettings()}
       placed={placed === "1"}
     />
   );

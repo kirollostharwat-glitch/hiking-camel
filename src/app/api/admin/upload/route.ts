@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { RATE_LIMITS } from "@/lib/constants";
-import { logActivity } from "@/lib/db";
+import { logActivity } from "@/lib/repo";
 import { saveProductImage } from "@/lib/storage";
 import {
   ApiError,
@@ -36,10 +36,12 @@ export async function POST(request: Request) {
     }
 
     const saved = await saveProductImage(file);
-    logActivity("product_image_uploaded", `Product image uploaded: ${saved.path}`, {
-      id: admin.id,
-      email: admin.email,
-    });
+    logActivity(
+      "product_image_uploaded",
+      `Product image uploaded: ${saved.path}`,
+      admin.email,
+      "api",
+    );
 
     return NextResponse.json(
       { ok: true, url: saved.url },

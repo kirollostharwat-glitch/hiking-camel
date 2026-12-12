@@ -95,8 +95,7 @@ function infoRow(label: string, value: string): string {
 }
 
 function orderItemsTable(order: Order, language: Language): string {
-  const rows = order.items
-    .map((item) => {
+  const rows = order.items?.map((item) => {
       const title = localizedTitle(item, language);
       return `<tr>
         <td style="padding:11px 0;border-top:1px solid #EFE9DB;font-size:13px;color:#1E2418;">
@@ -270,8 +269,7 @@ export async function sendOrderEmails(order: Order, settings: StoreSettings): Pr
       ]
     : [];
 
-  const adminOrderRows = order.items
-    .map(
+  const adminOrderRows = order.items?.map(
       (item) =>
         `<tr><td style="padding:6px 0;border-top:1px solid #EFE9DB;font-size:12px;">${e(item.titleEn)} / ${e(item.titleAr)}</td><td style="padding:6px 0;border-top:1px solid #EFE9DB;font-size:12px;">${item.quantity}</td><td style="padding:6px 0;border-top:1px solid #EFE9DB;font-size:12px;text-align:right;">${formatEGP(item.lineTotalCents, "en")}</td></tr>`,
     )

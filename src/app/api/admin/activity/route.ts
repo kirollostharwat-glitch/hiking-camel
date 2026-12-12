@@ -24,7 +24,7 @@ export async function GET(request: Request) {
     const dateFrom = searchParams.get("dateFrom")?.trim() || "";
     const dateTo = searchParams.get("dateTo")?.trim() || "";
 
-    const db = getDb();
+    const db = await getDb();
 
     let whereClause = "WHERE 1=1";
     const params: (string | number)[] = [];

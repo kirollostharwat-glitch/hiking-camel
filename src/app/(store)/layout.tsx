@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
   const user = await getSessionUser();
-  const settings = getSettings();
+  const settings = await getSettings();
 
   return (
     <StoreShell user={user} settings={settings}>

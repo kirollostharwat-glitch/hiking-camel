@@ -36,9 +36,10 @@ export async function POST(request: Request) {
 
     const body = await parseJson<unknown>(request);
     const data = validate(shippingZoneSchema, body);
-    const zone = createShippingZone({
+    const zone = await createShippingZone({
       nameEn: data.nameEn,
       nameAr: data.nameAr,
+      code: data.nameEn.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
       feeCents: Math.round(data.fee * 100),
       active: data.active,
       sortOrder: data.sortOrder,
@@ -47,7 +48,8 @@ export async function POST(request: Request) {
     logActivity(
       "shipping_zone_created",
       `Shipping zone created: ${zone.nameEn} — ${zone.feeCents / 100} EGP`,
-      { id: admin.id, email: admin.email },
+      admin.email,
+      "api",
     );
 
     return NextResponse.json(

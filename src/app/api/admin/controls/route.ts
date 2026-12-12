@@ -27,7 +27,7 @@ const controlsUpdateSchema = z.object({
 export async function GET() {
   try {
     await requireApiManagerOrOwner();
-    const controls = getAllStoreControls();
+    const controls = await getAllStoreControls();
     return NextResponse.json({ controls }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -44,7 +44,7 @@ export async function PATCH(request: Request) {
     const body = await parseJson<unknown>(request);
     const data = controlsUpdateSchema.parse(body);
 
-    const current = getAllStoreControls();
+    const current = await getAllStoreControls();
     const currentMap = new Map(current.map((c) => [c.key, c]));
 
     const changes: string[] = [];
@@ -86,10 +86,10 @@ export async function PATCH(request: Request) {
     }
 
     if (changes.length > 0) {
-      logActivityWithContext(
+      await logActivityWithContext(
         "store_controls_updated",
         changes.join("; "),
-        { id: admin.id, email: admin.email, role: "owner" },
+        admin.email,
         getClientIp(request),
       );
     }

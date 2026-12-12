@@ -26,7 +26,7 @@ import { PaymentBadge, StatusBadge } from "@/components/ui/status-badge";
 import { useI18n } from "@/components/providers/language-provider";
 import { formatDateShort, formatEGP } from "@/lib/format";
 import { categoryLabel } from "@/lib/labels";
-import type { DashboardStats } from "@/lib/repo";
+import type { DashboardStats } from "@/lib/types";
 import type { OrderListItem, Product, SessionUser } from "@/lib/types";
 import { useAdminEvents, type AdminStats } from "@/hooks/useAdminEvents";
 

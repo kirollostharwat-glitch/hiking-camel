@@ -1,5 +1,5 @@
 import type {
-  Category,
+  CategorySlug,
   DiscountType,
   FulfillmentMethod,
   Language,
@@ -23,7 +23,7 @@ export const BRAND = {
 } as const;
 
 export const CATEGORIES: {
-  value: Category;
+  value: CategorySlug;
   en: string;
   ar: string;
 }[] = [
@@ -37,8 +37,8 @@ export const CATEGORIES: {
 ];
 
 export const CATEGORY_VALUES = CATEGORIES.map((category) => category.value) as [
-  Category,
-  ...Category[],
+  CategorySlug,
+  ...CategorySlug[],
 ];
 
 export const ORDER_STATUSES: OrderStatus[] = [

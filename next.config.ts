@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== "production";
+const isCloudflare = process.env.CLOUDFLARE_DEPLOY === "true";
 const hasGA = !!process.env.NEXT_PUBLIC_GA_ID;
 const hasMetaPixel = !!process.env.NEXT_PUBLIC_META_PIXEL_ID;
 
@@ -60,12 +61,32 @@ const csp = buildCSP();
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  output: "standalone",
-  serverExternalPackages: ["node:sqlite", "exceljs", "nodemailer"],
+
+  // Cloudflare Pages doesn't need standalone output
+  // output: isCloudflare ? undefined : "standalone",
+
+  // External packages for Node.js runtime (local dev only)
+  serverExternalPackages: isCloudflare ? [] : ["node:sqlite", "exceljs", "nodemailer"],
+
+  // Image optimization for Cloudflare R2
   images: {
-    unoptimized: true,
+    unoptimized: true, // We handle optimization via Cloudflare Images/R2 Worker
+    loader: isCloudflare ? "custom" : "default",
+    loaderFile: isCloudflare ? "./image-loader.ts" : undefined,
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "**.r2.cloudflarestorage.com",
+      },
+      {
+        protocol: "https",
+        hostname: "**.cloudflareimages.com",
+      },
+    ],
   },
+
   allowedDevOrigins: ["192.168.1.16"],
+
   async headers() {
     const hsts = isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }];
     return [
@@ -78,8 +99,7 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Permissions-Policy",
-            value:
-              "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+            value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
           },
           ...hsts,
         ],
@@ -89,6 +109,16 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       },
     ];
+  },
+
+  // Experimental features for Cloudflare
+  experimental: {
+    // Enable server actions
+    serverActions: {
+      bodySizeLimit: "2mb",
+    },
+    // Optimize for edge runtime
+    optimizePackageImports: ["lucide-react"],
   },
 };
 

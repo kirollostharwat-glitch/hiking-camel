@@ -10,7 +10,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const product = getProduct(decodeURIComponent(slug));
+  const product = await getProduct(decodeURIComponent(slug));
   if (!product) return { title: "Gear not found" };
   const description =
     product.descriptionEn.slice(0, 155) || "Trail-tested hiking gear from Hiking Camel.";
@@ -32,11 +32,11 @@ export default async function ProductPage({
 }) {
   const { slug } = await params;
   const id = decodeURIComponent(slug);
-  const product = getProduct(id);
+  const product = await getProduct(id);
   if (!product || !product.active) notFound();
 
-  const settings = getSettings();
-  const related = listProducts({ activeOnly: true })
+  const settings = await getSettings();
+  const related = (await listProducts({ activeOnly: true }))
     .filter((item) => item.id !== product.id && item.stock > 0)
     .sort((a, b) => {
       const aMatch = a.category === product.category ? 0 : 1;

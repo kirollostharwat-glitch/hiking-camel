@@ -138,15 +138,16 @@ export function BackupsManager({
         body: formData,
       });
       if (!response.ok) {
-        const err = await response.json().catch(() => ({ error: "errors.generic" }));
+        const err = await response.json().catch(() => ({ error: "errors.generic" })) as { error: string };
         throw new ApiClientError(response.status, err.error || "errors.generic");
       }
       toast(t("admin.backupUploadedRestored"), "success");
       setUploadOpen(false);
       setUploadConfirm("");
       setTimeout(() => window.location.reload(), 1500);
-    } catch (caught) {
-      toast(caught instanceof ApiClientError ? te(caught.code) : t("errors.generic"), "error");
+    } catch (caught: unknown) {
+      const err = caught as { code?: string } | null;
+      toast(err?.code ? te(err.code) : t("errors.generic"), "error");
     } finally {
       setUploading(false);
     }

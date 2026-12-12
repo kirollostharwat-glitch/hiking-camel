@@ -1,4 +1,4 @@
-import { getDb, logActivity, runInTransaction } from "./db";
+import { getDb, logActivity, runInTransaction, DatabaseSync } from "./db";
 import { ApiError } from "./security";
 import {
   getOrderById,
@@ -6,9 +6,9 @@ import {
   getPromoCodeByCode,
   getSettings,
   getShippingZone,
-  type DashboardStats,
 } from "./repo";
 import type {
+  DashboardStats,
   DiscountType,
   Order,
   OrderItem,
@@ -39,12 +39,22 @@ function generateOrderNumber(): string {
   return `HC-${yyyy}${mm}${dd}-${suffix}`;
 }
 
-function uniqueOrderNumber(): string {
-  const db = getDb();
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const candidate = generateOrderNumber();
-    const exists = db.prepare("SELECT 1 FROM orders WHERE order_number = ?").get(candidate);
-    if (!exists) return candidate;
+async function uniqueOrderNumber(): Promise<string> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    // Local SQLite path
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const candidate = generateOrderNumber();
+      const exists = db.prepare("SELECT 1 FROM orders WHERE order_number = ?").get(candidate);
+      if (!exists) return candidate;
+    }
+  } else {
+    // Cloudflare D1 path
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const candidate = generateOrderNumber();
+      const exists = await db.prepare("SELECT 1 FROM orders WHERE order_number = ?").bind(candidate).get();
+      if (!exists) return candidate;
+    }
   }
   throw new ApiError(500, "errors.generic");
 }
@@ -55,7 +65,7 @@ export async function createOrder(input: {
   promoCode?: string | null;
 }): Promise<Order> {
   const { user, fields, receipt, promoCode } = input;
-  const settings = getSettings();
+  const settings = await getSettings();
 
   if (fields.paymentMethod === "instapay" && !receipt) {
     throw new ApiError(400, "errors.receiptRequired", {
@@ -77,8 +87,8 @@ export async function createOrder(input: {
     merged.set(item.productId, next);
   }
 
-  const resolved = Array.from(merged.entries()).map(([productId, quantity]) => {
-    const product = getProduct(productId);
+  const resolved = await Promise.all(Array.from(merged.entries()).map(async ([productId, quantity]) => {
+    const product = await getProduct(productId);
     if (!product || !product.active) {
       throw new ApiError(409, "errors.productUnavailable");
     }
@@ -86,7 +96,7 @@ export async function createOrder(input: {
       throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
     }
     return { product, quantity };
-  });
+  }));
 
   const subtotalCents = resolved.reduce(
     (sum, line) => sum + line.product.priceCents * line.quantity,
@@ -106,7 +116,7 @@ export async function createOrder(input: {
       });
     }
   } else if (fields.shippingZoneId) {
-    const zone = getShippingZone(fields.shippingZoneId);
+    const zone = await getShippingZone(fields.shippingZoneId);
     if (!zone || !zone.active) {
       throw new ApiError(409, "errors.zoneUnavailable", {
         fields: { shippingZoneId: "errors.zoneUnavailable" },
@@ -133,7 +143,7 @@ export async function createOrder(input: {
   let discountReason: string | null = null;
 
   if (promoCode && promoCode.trim() && settings.promoCodeEnabled) {
-    const promo = getPromoCodeByCode(promoCode.trim().toUpperCase());
+    const promo = await getPromoCodeByCode(promoCode.trim().toUpperCase());
     if (promo && promo.isActive) {
       if (!promo.expiresAt || new Date(promo.expiresAt) >= new Date()) {
         if (promo.maxUses === null || promo.usedCount < promo.maxUses) {
@@ -163,12 +173,15 @@ export async function createOrder(input: {
     fields.paymentMethod === "instapay" ? "pending_payment_verification" : "pending_confirmation";
   const now = new Date().toISOString();
   const orderId = crypto.randomUUID();
-  const orderNumber = uniqueOrderNumber();
+  const orderNumber = await uniqueOrderNumber();
 
-  const createdItems: OrderItem[] = runInTransaction(() => {
-    const db = getDb();
+  const createdItems: OrderItem[] = await runInTransaction(async () => {
+    const db = await getDb();
 
-    db.prepare(`
+    // Type assertion for D1 wrapper (primary target is Cloudflare Workers)
+    const d1Db = db as any;
+
+    await d1Db.prepare(`
       INSERT INTO orders (
         id, order_number, user_id, customer_name, phone, address, notes,
         payment_method, payment_status, status, fulfillment_method,
@@ -180,7 +193,7 @@ export async function createOrder(input: {
         admin_note, stock_restored, verified_by, verified_at, created_at, updated_at,
         promo_code_id, promo_discount_cents, admin_discount_cents, admin_discount_type, admin_discount_value
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `).bind(
       orderId,
       orderNumber,
       user.id,
@@ -224,9 +237,10 @@ export async function createOrder(input: {
 
     const items: OrderItem[] = [];
     for (const { product, quantity } of resolved) {
-      const stockUpdate = db
+      const stockUpdate = await d1Db
         .prepare("UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?")
-        .run(quantity, now, product.id, quantity);
+        .bind(quantity, now, product.id, quantity)
+        .run();
       if (stockUpdate.changes !== 1) {
         throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
       }
@@ -235,13 +249,13 @@ export async function createOrder(input: {
       const lineTotal = product.priceCents * quantity;
       const originalUnitPriceCents = product.originalPriceCents ?? product.priceCents;
       const finalUnitPriceCents = product.discountPriceCents ?? product.priceCents;
-      db.prepare(`
+      await d1Db.prepare(`
         INSERT INTO order_items (
           id, order_id, product_id, title_en, title_ar, image_url,
           unit_price_cents, original_unit_price_cents, final_unit_price_cents,
           quantity, line_total_cents
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      `).bind(
         itemId,
         orderId,
         product.id,
@@ -253,7 +267,7 @@ export async function createOrder(input: {
         finalUnitPriceCents,
         quantity,
         lineTotal,
-      );
+      ).run();
       items.push({
         id: itemId,
         orderId,
@@ -277,46 +291,43 @@ export async function createOrder(input: {
     return items;
   });
 
-  logActivity(
+  await logActivity(
     "order_created",
     `Order ${orderNumber} placed — ${fields.paymentMethod} — ${totalCents / 100} EGP`,
-    { id: user.id, email: user.email },
+    user.email,
+    null,
   );
 
-  const order = getOrderById(orderId);
+  const order = await getOrderById(orderId);
   if (!order) throw new ApiError(500, "errors.generic");
   order.userEmail = user.email;
   order.items = createdItems;
   return order;
 }
 
-function restoreStock(orderId: string): void {
-  const db = getDb();
-  const order = db.prepare("SELECT stock_restored FROM orders WHERE id = ?").get(orderId) as
+async function restoreStock(orderId: string): Promise<void> {
+  const db = await getDb();
+  const d1Db = db as any;
+
+  const order = await d1Db.prepare("SELECT stock_restored FROM orders WHERE id = ?").bind(orderId).get() as
     | { stock_restored: number }
     | undefined;
   if (!order || order.stock_restored === 1) return;
 
-  const items = db
-    .prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?")
-    .all(orderId) as { product_id: string; quantity: number }[];
+  const items = await d1Db.prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
   const now = new Date().toISOString();
   for (const item of items) {
-    db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
-      item.quantity,
-      now,
-      item.product_id,
-    );
+    await d1Db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
   }
-  db.prepare("UPDATE orders SET stock_restored = 1, updated_at = ? WHERE id = ?").run(now, orderId);
+  await d1Db.prepare("UPDATE orders SET stock_restored = 1, updated_at = ? WHERE id = ?").bind(now, orderId).run();
 }
 
-export function verifyInstaPay(
+export async function verifyInstaPay(
   orderId: string,
   admin: SessionUser,
   note: string,
-): { order: Order; changed: boolean; previousPaymentStatus: PaymentStatus } {
-  const existing = getOrderById(orderId);
+): Promise<{ order: Order; changed: boolean; previousPaymentStatus: PaymentStatus }> {
+  const existing = await getOrderById(orderId);
   if (!existing) throw new ApiError(404, "errors.notFound");
   if (existing.paymentMethod !== "instapay") {
     throw new ApiError(409, "errors.invalidRequest");
@@ -330,30 +341,27 @@ export function verifyInstaPay(
       ? "confirmed"
       : existing.status;
 
-  runInTransaction(() => {
-    getDb()
-      .prepare(`
-        UPDATE orders SET payment_status = 'verified', status = ?, admin_note = ?, verified_by = ?,
-          verified_at = ?, updated_at = ? WHERE id = ?
-      `)
-      .run(nextStatus, note || existing.adminNote, admin.id, now, now, orderId);
+  await runInTransaction(async () => {
+    const db = await getDb();
+    const d1Db = db as any;
+    await d1Db.prepare(`
+      UPDATE orders SET payment_status = 'verified', status = ?, admin_note = ?, verified_by = ?,
+        verified_at = ?, updated_at = ? WHERE id = ?
+    `).bind(nextStatus, note || existing.adminNote, admin.id, now, now, orderId).run();
   });
 
-  logActivity("payment_verified", `Payment verified for order ${existing.orderNumber}`, {
-    id: admin.id,
-    email: admin.email,
-  });
-  const order = getOrderById(orderId);
+  await logActivity("payment_verified", `Payment verified for order ${existing.orderNumber}`, admin.email, null);
+  const order = await getOrderById(orderId);
   if (!order) throw new ApiError(500, "errors.generic");
   return { order, changed, previousPaymentStatus: existing.paymentStatus };
 }
 
-export function rejectInstaPay(
+export async function rejectInstaPay(
   orderId: string,
   admin: SessionUser,
   note: string,
-): { order: Order; changed: boolean; previousPaymentStatus: PaymentStatus } {
-  const existing = getOrderById(orderId);
+): Promise<{ order: Order; changed: boolean; previousPaymentStatus: PaymentStatus }> {
+  const existing = await getOrderById(orderId);
   if (!existing) throw new ApiError(404, "errors.notFound");
   if (existing.paymentMethod !== "instapay") {
     throw new ApiError(409, "errors.invalidRequest");
@@ -362,31 +370,28 @@ export function rejectInstaPay(
   const changed = existing.paymentStatus !== "rejected";
   const now = new Date().toISOString();
 
-  runInTransaction(() => {
-    restoreStock(orderId);
-    getDb()
-      .prepare(`
-        UPDATE orders SET payment_status = 'rejected', status = 'cancelled', admin_note = ?,
-          updated_at = ? WHERE id = ?
-      `)
-      .run(note || existing.adminNote, now, orderId);
+  await runInTransaction(async () => {
+    await restoreStock(orderId);
+    const db = await getDb();
+    const d1Db = db as any;
+    await d1Db.prepare(`
+      UPDATE orders SET payment_status = 'rejected', status = 'cancelled', admin_note = ?,
+        updated_at = ? WHERE id = ?
+    `).bind(note || existing.adminNote, now, orderId).run();
   });
 
-  logActivity("payment_rejected", `Payment rejected for order ${existing.orderNumber}`, {
-    id: admin.id,
-    email: admin.email,
-  });
-  const order = getOrderById(orderId);
+  await logActivity("payment_rejected", `Payment rejected for order ${existing.orderNumber}`, admin.email, null);
+  const order = await getOrderById(orderId);
   if (!order) throw new ApiError(500, "errors.generic");
   return { order, changed, previousPaymentStatus: existing.paymentStatus };
 }
 
-export function updateOrderStatus(
+export async function updateOrderStatus(
   orderId: string,
   admin: SessionUser,
   nextStatus: OrderStatus,
-): { order: Order; previousStatus: OrderStatus; changed: boolean } {
-  const existing = getOrderById(orderId);
+): Promise<{ order: Order; previousStatus: OrderStatus; changed: boolean }> {
+  const existing = await getOrderById(orderId);
   if (!existing) throw new ApiError(404, "errors.notFound");
   if (existing.status === nextStatus) {
     return { order: existing, previousStatus: existing.status, changed: false };
@@ -396,21 +401,22 @@ export function updateOrderStatus(
   }
 
   const now = new Date().toISOString();
-  runInTransaction(() => {
+  await runInTransaction(async () => {
     if (nextStatus === "cancelled") {
-      restoreStock(orderId);
+      await restoreStock(orderId);
     }
-    getDb()
-      .prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?")
-      .run(nextStatus, now, orderId);
+    const db = await getDb();
+    const d1Db = db as any;
+    await d1Db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(nextStatus, now, orderId).run();
   });
 
-  logActivity(
+  await logActivity(
     "order_status_changed",
     `Order ${existing.orderNumber}: ${existing.status} → ${nextStatus}`,
-    { id: admin.id, email: admin.email },
+    admin.email,
+    null,
   );
-  const order = getOrderById(orderId);
+  const order = await getOrderById(orderId);
   if (!order) throw new ApiError(500, "errors.generic");
   return { order, previousStatus: existing.status, changed: true };
 }
@@ -429,12 +435,12 @@ export function discountFor(
   return Math.min(Math.max(raw, 0), subtotalCents);
 }
 
-export function editOrder(
+export async function editOrder(
   orderId: string,
   admin: SessionUser,
   fields: OrderEditFields,
-): { order: Order; previousStatus: OrderStatus; changed: boolean } {
-  const existing = getOrderById(orderId);
+): Promise<{ order: Order; previousStatus: OrderStatus; changed: boolean }> {
+  const existing = await getOrderById(orderId);
   if (!existing) throw new ApiError(404, "errors.notFound");
   if (existing.status === "cancelled") {
     throw new ApiError(409, "errors.invalidStatus", {
@@ -458,9 +464,9 @@ export function editOrder(
     });
   }
 
-  const previousByProduct = new Map(existing.items.map((item) => [item.productId, item]));
-  const resolved = Array.from(merged.entries()).map(([productId, quantity]) => {
-    const product = getProduct(productId);
+  const previousByProduct = new Map(existing.items?.map((item) => [item.productId, item]) ?? []);
+  const resolved = await Promise.all(Array.from(merged.entries()).map(async ([productId, quantity]) => {
+    const product = await getProduct(productId);
     if (!product) {
       throw new ApiError(409, "errors.productUnavailable", {
         fields: { items: "errors.productUnavailable" },
@@ -472,7 +478,7 @@ export function editOrder(
       quantity,
       unitPriceCents: snapshot?.unitPriceCents ?? product.priceCents,
     };
-  });
+  }));
 
   const subtotalCents = resolved.reduce(
     (sum, line) => sum + line.unitPriceCents * line.quantity,
@@ -499,7 +505,7 @@ export function editOrder(
     }
   }
 
-  const settings = getSettings();
+  const settings = await getSettings();
 
   let shippingFee = 0;
   let shippingZoneId: string | null = null;
@@ -513,7 +519,7 @@ export function editOrder(
       });
     }
   } else if (fields.shippingZoneId) {
-    const zone = getShippingZone(fields.shippingZoneId);
+    const zone = await getShippingZone(fields.shippingZoneId);
     if (!zone || !zone.active) {
       throw new ApiError(409, "errors.zoneUnavailable", {
         fields: { shippingZoneId: "errors.zoneUnavailable" },
@@ -538,35 +544,33 @@ export function editOrder(
   const totalCents = Math.max(0, subtotalCents + shippingFee - discountCents - adminDiscountCents);
   const now = new Date().toISOString();
   const previousQuantities = new Map(
-    existing.items.map((item) => [item.productId, item.quantity]),
+    existing.items?.map((item) => [item.productId, item.quantity]) ?? [],
   );
   const productIds = new Set<string>([
     ...previousQuantities.keys(),
     ...merged.keys(),
   ]);
 
-  runInTransaction(() => {
-    const db = getDb();
+  await runInTransaction(async () => {
+    const db = await getDb();
+    const d1Db = db as any;
 
     for (const productId of productIds) {
       const before = previousQuantities.get(productId) ?? 0;
       const after = merged.get(productId) ?? 0;
       const delta = after - before;
       if (delta > 0) {
-        const update = db
+        const update = await d1Db
           .prepare("UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?")
-          .run(delta, now, productId, delta);
+          .bind(delta, now, productId, delta)
+          .run();
         if (update.changes !== 1) {
           throw new ApiError(409, "errors.stock", {
             fields: { items: "validation.stock" },
           });
         }
       } else if (delta < 0) {
-        db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
-          -delta,
-          now,
-          productId,
-        );
+        await d1Db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(-delta, now, productId).run();
       }
     }
 
@@ -648,13 +652,14 @@ export function editOrder(
     );
   });
 
-  logActivity(
+  await logActivity(
     "order_edited",
     `Order ${existing.orderNumber} edited — total ${totalCents / 100} EGP`,
-    { id: admin.id, email: admin.email },
+    admin.email,
+    null,
   );
 
-  const order = getOrderById(orderId);
+  const order = await getOrderById(orderId);
   if (!order) throw new ApiError(500, "errors.generic");
   return { order, previousStatus: existing.status, changed: true };
 }
@@ -676,39 +681,32 @@ export function orderStatusTone(status: OrderStatus): string {
   }
 }
 
-export function deleteOrder(orderId: string, admin: SessionUser): void {
-  const existing = getOrderById(orderId);
+export async function deleteOrder(orderId: string, admin: SessionUser): Promise<void> {
+  const existing = await getOrderById(orderId);
   if (!existing) throw new ApiError(404, "errors.notFound");
 
   const now = new Date().toISOString();
-  const db = getDb();
 
-  runInTransaction(() => {
+  await runInTransaction(async () => {
+    const db = await getDb();
+    const d1Db = db as any;
+
     // Restore stock if order is not cancelled
     if (existing.status !== "cancelled") {
-      const items = db
-        .prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?")
-        .all(orderId) as { product_id: string; quantity: number }[];
+      const items = await d1Db.prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
       for (const item of items) {
-        db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
-          item.quantity,
-          now,
-          item.product_id,
-        );
+        await d1Db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
       }
     }
 
     // Delete order items
-    db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
+    await d1Db.prepare("DELETE FROM order_items WHERE order_id = ?").bind(orderId).run();
 
     // Delete order
-    db.prepare("DELETE FROM orders WHERE id = ?").run(orderId);
+    await d1Db.prepare("DELETE FROM orders WHERE id = ?").bind(orderId).run();
   });
 
-  logActivity("order_deleted", `Order ${existing.orderNumber} deleted`, {
-    id: admin.id,
-    email: admin.email,
-  });
+  await logActivity("order_deleted", `Order ${existing.orderNumber} deleted`, admin.email, null);
 }
 
 // Types are exported from ./types

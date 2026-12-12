@@ -15,7 +15,7 @@ export async function GET(request: Request) {
     const verified = verifyReceiptToken(token);
     if (!verified) return new Response("This receipt link is invalid or has expired.", { status: 401 });
 
-    const order = getOrderById(verified.orderId);
+    const order = await getOrderById(verified.orderId);
     if (!order?.receiptPath) return new Response("Receipt not found.", { status: 404 });
 
     const file = await readPrivateFile(order.receiptPath);

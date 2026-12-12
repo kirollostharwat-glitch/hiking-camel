@@ -13,29 +13,37 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "admin:hash": "node scripts/hash-password.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "cf:dev": "wrangler pages dev .open-next/assets",
+    "cf:deploy": "wrangler deploy",
+    "cf:preview": "wrangler pages deploy .open-next/assets --project-name=hiking-camel",
+    "db:migrate": "wrangler d1 execute hiking-camel-db --file=scripts/0001_initial_schema.sql",
+    "db:migrate:local": "wrangler d1 execute hiking-camel-db --local --file=scripts/0001_initial_schema.sql"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
     "exceljs": "^4.4.0",
+    "hono": "^4.6.0",
     "jose": "^6.1.0",
     "lucide-react": "^0.468.0",
     "next": "15.5.29",
-    "nodemailer": "^10.6.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.2024000.0",
+    "@opennextjs/cloudflare": "^0.3.0",
     "@types/node": "^26.0.0",
-    "@types/nodemailer": "^6.4.17",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/uuid": "^10.0.0",
     "autoprefixer": "^10.4.21",
     "eslint": "^9.39.1",
     "eslint-config-next": "15.5.29",
     "postcss": "^8.5.6",
     "tailwindcss": "3.4.19",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "wrangler": "^3.80.0"
   }
 }

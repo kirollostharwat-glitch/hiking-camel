@@ -25,19 +25,20 @@ export async function POST(request: Request) {
 
     const body = await parseJson<unknown>(request);
     const data = validate(contactSchema, body);
-    const settings = getSettings();
+    const settings = await getSettings();
 
-    const message = createContactMessage({
-      userId: user?.id ?? null,
+    const message = await createContactMessage({
       name: data.name,
       email: data.email,
       message: data.message,
-      language: data.language,
     });
 
-    logActivity("contact_message", `Support message from ${data.email}`, user
-      ? { id: user.id, email: user.email }
-      : null);
+    logActivity(
+      "contact_message",
+      `Support message from ${data.email}`,
+      user?.email ?? "anonymous",
+      "api",
+    );
 
     after(async () => {
       const sent = await sendContactEmail({

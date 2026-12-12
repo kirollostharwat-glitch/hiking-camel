@@ -88,23 +88,27 @@ export async function GET(request: Request) {
     const name = cleanText(info.name || info.given_name || email.split("@")[0] || "Hiking Camel client", 80);
     const language = await getLanguage();
 
-    let user = getUserByEmail(email);
+    let user = await getUserByEmail(email);
     let created = false;
     if (!user) {
-      const baseUser = createUser({
+      const baseUser = await createUser({
         email,
         name,
+        phone: null,
+        role: "client",
         language,
         provider: "google",
         passwordHash: null,
       });
-      user = getUserByEmail(baseUser.email);
+      user = await getUserByEmail(baseUser.email);
       created = true;
       if (!user) return fail("google_failed");
-      logActivity("user_signup", `New Google client account: ${user.email}`, {
-        id: user.id,
-        email: user.email,
-      });
+      logActivity(
+        "user_signup",
+        `New Google client account: ${user.email}`,
+        user.email,
+        "api",
+      );
     }
 
     const token = await createSessionToken(user);
@@ -119,8 +123,9 @@ export async function GET(request: Request) {
     if (created) {
       after(async () => {
         const publicUser = toPublicUser(finalUser);
+        const settings = await getSettings();
         await Promise.allSettled([
-          sendWelcomeEmail(publicUser, publicUser.language, getSettings()),
+          sendWelcomeEmail(publicUser, publicUser.language, settings),
           syncUserToSheet(publicUser),
         ]);
       });

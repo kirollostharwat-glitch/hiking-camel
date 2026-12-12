@@ -3,9 +3,9 @@ import { listProducts } from "@/lib/repo";
 
 export const dynamic = "force-dynamic";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = new URL(process.env.APP_URL || "http://localhost:3000");
-  const products = listProducts({ activeOnly: true });
+  const products = await listProducts({ activeOnly: true });
 
   return [
     {

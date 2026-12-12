@@ -30,7 +30,7 @@ export async function DELETE(
     const { id } = await context.params;
     enforceRateLimit("admin-order", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const existing = getOrderById(id);
+    const existing = await getOrderById(id);
     if (!existing) throw new ApiError(404, "errors.notFound");
 
     deleteOrder(id, admin);
@@ -61,15 +61,16 @@ export async function PATCH(
 
     enforceRateLimit("admin-order", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const existing = getOrderById(id);
+    const existing = await getOrderById(id);
     if (!existing) throw new ApiError(404, "errors.notFound");
 
     if (data.action === "verify_payment") {
-      const { order, changed } = verifyInstaPay(id, admin, data.note ?? "");
+      const { order, changed } = await verifyInstaPay(id, admin, data.note ?? "");
       if (changed) {
         after(async () => {
+          const settings = await getSettings();
           await Promise.allSettled([
-            sendPaymentDecisionEmail(order, "verified", data.note ?? "", getSettings()),
+            sendPaymentDecisionEmail(order, "verified", data.note ?? "", settings),
             syncOrderToSheet(order),
           ]);
         });
@@ -86,11 +87,12 @@ export async function PATCH(
     }
 
     if (data.action === "reject_payment") {
-      const { order, changed } = rejectInstaPay(id, admin, data.note ?? "");
+      const { order, changed } = await rejectInstaPay(id, admin, data.note ?? "");
       if (changed) {
         after(async () => {
+          const settings = await getSettings();
           await Promise.allSettled([
-            sendPaymentDecisionEmail(order, "rejected", data.note ?? "", getSettings()),
+            sendPaymentDecisionEmail(order, "rejected", data.note ?? "", settings),
             syncOrderToSheet(order),
           ]);
         });
@@ -107,10 +109,11 @@ export async function PATCH(
     }
 
     if (data.action === "edit") {
-      const { order, previousStatus } = editOrder(id, admin, data);
+      const { order, previousStatus } = await editOrder(id, admin, data);
       after(async () => {
+        const settings = await getSettings();
         await Promise.allSettled([
-          sendStatusUpdateEmail(order, previousStatus, getSettings()),
+          sendStatusUpdateEmail(order, previousStatus, settings),
           syncOrderToSheet(order),
         ]);
       });
@@ -121,11 +124,12 @@ export async function PATCH(
     }
 
     const status = data.status as OrderStatus;
-    const { order, changed } = updateOrderStatus(id, admin, status);
+    const { order, changed } = await updateOrderStatus(id, admin, status);
     if (changed) {
       after(async () => {
+        const settings = await getSettings();
         await Promise.allSettled([
-          sendStatusUpdateEmail(order, existing.status, getSettings()),
+          sendStatusUpdateEmail(order, existing.status, settings),
           syncOrderToSheet(order),
         ]);
       });

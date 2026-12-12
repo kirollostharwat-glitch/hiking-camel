@@ -43,20 +43,21 @@ export async function PATCH(
     const body = await parseJson<unknown>(request);
     const data = validate(adminPreOrderActionSchema, body);
 
-    const existing = getPreOrderById(id);
+    const existing = await getPreOrderById(id);
     if (!existing) throw new (await import("@/lib/security")).ApiError(404, "errors.notFound");
 
-    const updated = updatePreOrderStatus(id, data.status as PreOrderStatus, data.note);
+    const updated = await updatePreOrderStatus(id, data.status as PreOrderStatus, data.note ?? undefined);
     if (!updated) throw new (await import("@/lib/security")).ApiError(500, "errors.generic");
 
     logActivity(
       "preorder_status_changed",
       `Pre-order ${id.slice(0, 8)} status: ${existing.status} → ${data.status}`,
-      { id: admin.id, email: admin.email },
+      admin.email,
+      "api",
     );
 
     after(async () => {
-      const settings = getSettings();
+      const settings = await getSettings();
       await sendPreOrderStatusEmail(updated, settings);
     });
 

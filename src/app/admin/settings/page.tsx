@@ -13,12 +13,13 @@ export const dynamic = "force-dynamic";
 export default async function AdminSettingsPage() {
   await requirePageAdmin();
   const links = sheetLinks();
-  const controls = getAllStoreControls();
+  const controls = await getAllStoreControls();
+  const settings = await getSettings();
 
   return (
     <div className="space-y-5">
       <SettingsForm
-        settings={getSettings()}
+        settings={settings}
         integrations={{
           email: isEmailConfigured(),
           sheets: isSheetsConfigured(),
@@ -32,7 +33,7 @@ export default async function AdminSettingsPage() {
         }}
         controls={controls}
       />
-      <ShippingZonesManager zones={listShippingZones()} />
+      <ShippingZonesManager zones={await listShippingZones({ activeOnly: false })} />
     </div>
   );
 }

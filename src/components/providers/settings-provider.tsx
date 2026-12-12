@@ -20,7 +20,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       try {
         const res = await fetch("/api/settings", { credentials: "same-origin", cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
+          const data = await res.json() as { settings: StoreSettings };
           if (mounted) setSettings(data.settings);
         }
       } catch {

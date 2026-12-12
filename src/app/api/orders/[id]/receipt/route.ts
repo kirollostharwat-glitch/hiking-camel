@@ -12,7 +12,7 @@ export async function GET(
   try {
     const user = await requireApiUser();
     const { id } = await context.params;
-    const order = getOrderById(id);
+    const order = await getOrderById(id);
     if (!order) throw new ApiError(404, "errors.notFound");
     if (user.role !== "admin" && order.userId !== user.id) {
       throw new ApiError(403, "errors.forbidden");

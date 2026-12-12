@@ -32,7 +32,7 @@ import {
   localizedTitle,
   priceInputValue,
 } from "@/lib/format";
-import type { Category, Product } from "@/lib/types";
+import type { CategorySlug, Product } from "@/lib/types";
 
 type StatusFilter = "all" | "active" | "hidden";
 
@@ -334,7 +334,7 @@ function ProductEditor({
     descriptionAr: "",
     price: "",
     stock: "0",
-    category: "packs" as Category,
+    category: "packs" as CategorySlug,
     imageUrl: "",
     active: true,
     preorderEnabled: false,

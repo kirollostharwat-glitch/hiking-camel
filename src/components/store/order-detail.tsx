@@ -47,7 +47,7 @@ export function OrderDetail({
   const [reordered, setReordered] = useState(false);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
-  const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const itemCount = order.items?.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const isPickup = order.fulfillmentMethod === "pickup";
   const shippingLabel = isPickup
     ? t("orders.pickupOption")
@@ -88,7 +88,7 @@ export function OrderDetail({
 
   const reorder = () => {
     let added = 0;
-    for (const item of order.items) {
+    for (const item of order.items ?? []) {
       const product = productMap.get(item.productId);
       if (!product || product.stock <= 0) continue;
       addItem(
@@ -117,12 +117,12 @@ export function OrderDetail({
     if (placed) {
       trackPurchase(
         order.orderNumber,
-        order.items.map((item) => ({
+        order.items?.map((item) => ({
           productId: item.productId,
           name: localizedTitle(item, language),
           price: item.unitPriceCents / 100,
           quantity: item.quantity,
-        })),
+        })) ?? [],
         order.totalCents / 100
       );
     }
@@ -187,7 +187,7 @@ export function OrderDetail({
               </span>
             </div>
             <ul className="divide-y divide-olive/10">
-              {order.items.map((item) => (
+              {order.items?.map((item) => (
                 <li key={item.id} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
                   <Link
                     href={`/shop/${item.productId}`}

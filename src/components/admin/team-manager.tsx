@@ -95,7 +95,7 @@ export function TeamManager({ initialUsers }: { initialUsers: AdminUser[] }) {
       // Refresh list
       const res = await fetch("/api/admin/team", { credentials: "same-origin" });
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json() as { users: Array<{ id: string; email: string; name: string; role: AdminRole; active: boolean; sessionVersion: number; createdBy: string; createdAt: string; updatedAt: string }> };
         setUsers(data.users);
       }
     } catch (caught) {

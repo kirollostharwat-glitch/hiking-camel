@@ -106,8 +106,8 @@ export function SettingsForm({
       try {
         const res = await fetch("/api/admin/controls", { credentials: "same-origin" });
         if (res.ok) {
-          const data = await res.json();
-          const controlsMap = new Map<string, string>(data.controls.map((c: StoreControl) => [c.key, c.value]));
+          const data = await res.json() as { controls: Array<{ key: string; value: string }> };
+          const controlsMap = new Map<string, string>(data.controls.map((c) => [c.key, c.value]));
           const getStr = (key: string) => controlsMap.get(key) ?? "";
           setControlForm({
             maintenance_mode: getStr("maintenance_mode") === "1",

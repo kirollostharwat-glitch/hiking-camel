@@ -56,9 +56,9 @@ export async function buildWorkbookBuffer(): Promise<Buffer> {
   workbook.title = `Hiking Camel backup — ${formatDateShort(new Date().toISOString(), "en")}`;
   workbook.description = "Bilingual inventory, orders, order items and users backup.";
 
-  const products = listProducts();
-  const orders = listAllOrdersWithItems();
-  const allUsers = listUsers();
+  const products = await listProducts();
+  const orders = await listAllOrdersWithItems();
+  const allUsers = await listUsers();
 
   const inventory = workbook.addWorksheet("Inventory", {
     properties: { defaultRowHeight: 18 },
@@ -136,7 +136,7 @@ export async function buildWorkbookBuffer(): Promise<Buffer> {
       spreadsheetSafe(order.userEmail ?? ""),
       spreadsheetSafe(order.phone),
       spreadsheetSafe(order.address),
-      order.items.reduce((sum, item) => sum + item.quantity, 0),
+      order.items?.reduce((sum, item) => sum + item.quantity, 0) ?? 0,
       order.subtotalCents / 100,
       order.shippingFeeCents / 100,
       order.discountCents / 100,
@@ -163,7 +163,7 @@ export async function buildWorkbookBuffer(): Promise<Buffer> {
   addSheetTitle(items, "Hiking Camel — Order Items", "Line-level order details");
   items.addRow(["Order #", "Title EN", "Title AR", "Unit Price (EGP)", "Qty", "Line Total (EGP)"]);
   for (const order of orders) {
-    for (const item of order.items) {
+    for (const item of order.items ?? []) {
       items.addRow([
         spreadsheetSafe(order.orderNumber),
         spreadsheetSafe(item.titleEn),

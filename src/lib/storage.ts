@@ -1,31 +1,30 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+import { createR2Storage, createLocalStorage, StorageProvider } from "./storage-cloudflare";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { FILE_LIMITS } from "./constants";
 import { ApiError, getAppUrl } from "./security";
+import { getCloudflareEnv } from "./cloudflare-env";
 
 type ImageInfo = { mime: "image/jpeg" | "image/png" | "image/webp"; ext: "jpg" | "png" | "webp" };
 
-const globalForStorage = globalThis as unknown as { __hcStorageReady?: boolean };
+const globalForStorage = globalThis as unknown as {
+  __storageProvider?: StorageProvider;
+};
 
-export function storageRoot(): string {
-  const configured = process.env.STORAGE_DIR?.trim() || "./storage";
-  return path.isAbsolute(configured) ? configured : path.join(process.cwd(), configured);
+function isCloudflareEnv(): boolean {
+  return typeof globalThis.caches !== "undefined" && "D1Database" in globalThis;
 }
 
-function receiptsRoot(): string {
-  return path.join(storageRoot(), "receipts");
-}
+function getStorageProvider(): StorageProvider {
+  if (globalForStorage.__storageProvider) return globalForStorage.__storageProvider;
 
-function productsRoot(): string {
-  return path.join(storageRoot(), "products");
-}
-
-export async function ensureStorage(): Promise<void> {
-  if (globalForStorage.__hcStorageReady) return;
-  await fs.mkdir(receiptsRoot(), { recursive: true });
-  await fs.mkdir(productsRoot(), { recursive: true });
-  globalForStorage.__hcStorageReady = true;
+  if (isCloudflareEnv()) {
+    const env = getCloudflareEnv();
+    globalForStorage.__storageProvider = createR2Storage(env.STORAGE);
+  } else {
+    const configured = process.env.STORAGE_DIR?.trim() || "./storage";
+    globalForStorage.__storageProvider = createLocalStorage(configured);
+  }
+  return globalForStorage.__storageProvider;
 }
 
 export function detectImageType(buffer: Buffer): ImageInfo | null {
@@ -67,7 +66,8 @@ async function validateImage(
     throw new ApiError(400, "validation.fileType");
   }
 
-  const buffer = Buffer.from(await file.arrayBuffer());
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
   if (buffer.length > maxBytes) throw new ApiError(413, "validation.fileSize");
 
   const info = detectImageType(buffer);
@@ -78,44 +78,34 @@ async function validateImage(
   return { buffer, info };
 }
 
-function assertInside(root: string, candidate: string): string {
-  const resolvedRoot = path.resolve(root);
-  const resolved = path.resolve(candidate);
-  if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path.sep}`)) {
-    throw new ApiError(400, "errors.invalidRequest");
-  }
-  return resolved;
-}
-
 export async function saveReceipt(
   file: File,
 ): Promise<{ relativePath: string; mime: string; size: number }> {
-  await ensureStorage();
   const { buffer, info } = await validateImage(file, FILE_LIMITS.receiptBytes);
   const filename = `${randomUUID()}.${info.ext}`;
-  const absolute = assertInside(receiptsRoot(), path.join(receiptsRoot(), filename));
-  await fs.writeFile(absolute, buffer, { mode: 0o600 });
-  return {
-    relativePath: `receipts/${filename}`,
-    mime: info.mime,
-    size: buffer.length,
-  };
+  const key = `receipts/${filename}`;
+
+  const provider = getStorageProvider();
+  await provider.upload(key, buffer.buffer as ArrayBuffer, info.mime);
+
+  return { relativePath: key, mime: info.mime, size: buffer.length };
 }
 
 export async function saveProductImage(file: File): Promise<{ url: string; path: string }> {
-  await ensureStorage();
   const { buffer, info } = await validateImage(file, FILE_LIMITS.productImageBytes);
   const filename = `${randomUUID()}.${info.ext}`;
-  const absolute = assertInside(productsRoot(), path.join(productsRoot(), filename));
-  await fs.writeFile(absolute, buffer, { mode: 0o644 });
-  return { url: `/api/product-images/${filename}`, path: `products/${filename}` };
+  const key = `products/${filename}`;
+
+  const provider = getStorageProvider();
+  await provider.upload(key, buffer.buffer as ArrayBuffer, info.mime);
+
+  return { url: `/api/product-images/${filename}`, path: key };
 }
 
 export async function deleteStoredFile(relativePath: string): Promise<void> {
   try {
-    const root = storageRoot();
-    const absolute = assertInside(root, path.join(root, relativePath));
-    await fs.unlink(absolute);
+    const provider = getStorageProvider();
+    await provider.delete(relativePath);
   } catch {
     // Cleanup is best effort.
   }
@@ -124,11 +114,13 @@ export async function deleteStoredFile(relativePath: string): Promise<void> {
 export async function readPrivateFile(
   relativePath: string,
 ): Promise<{ buffer: Buffer; mime: string } | null> {
+  if (!relativePath.startsWith("receipts/")) return null;
+
   try {
-    const root = storageRoot();
-    if (!relativePath.startsWith("receipts/")) return null;
-    const absolute = assertInside(root, path.join(root, relativePath));
-    const buffer = await fs.readFile(absolute);
+    const provider = getStorageProvider();
+    const result = await provider.get(relativePath);
+    if (!result) return null;
+    const buffer = Buffer.from(result.data);
     const info = detectImageType(buffer);
     if (!info) return null;
     return { buffer, mime: info.mime };
@@ -141,9 +133,12 @@ export async function readProductFile(
   filename: string,
 ): Promise<{ buffer: Buffer; mime: string } | null> {
   if (!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(filename)) return null;
+
   try {
-    const absolute = assertInside(productsRoot(), path.join(productsRoot(), filename));
-    const buffer = await fs.readFile(absolute);
+    const provider = getStorageProvider();
+    const result = await provider.get(`products/${filename}`);
+    if (!result) return null;
+    const buffer = Buffer.from(result.data);
     const info = detectImageType(buffer);
     if (!info) return null;
     return { buffer, mime: info.mime };

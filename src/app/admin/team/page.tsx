@@ -9,6 +9,6 @@ export const dynamic = "force-dynamic";
 export default async function AdminTeamPage() {
   await requirePageAdmin();
   // Only owner can access team management
-  const users = listAdminUsers();
+  const users = await listAdminUsers();
   return <TeamManager initialUsers={users} />;
 }

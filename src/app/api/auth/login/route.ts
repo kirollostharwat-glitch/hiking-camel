@@ -5,6 +5,7 @@ import {
   createSessionToken,
   verifyPassword,
 } from "@/lib/auth";
+import { getDb } from "@/lib/db";
 import { RATE_LIMITS } from "@/lib/constants";
 import { getUserByEmail, updateUserLanguage } from "@/lib/repo";
 import {
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
 
     const now = Date.now();
     const resetAt = now + RATE_LIMITS.login.windowMs;
-    const db = (await import("@/lib/db")).getDb();
+    const db = await getDb();
 
     const row = db
       .prepare(
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
       throw new ApiError(429, "errors.rateLimited", { retryAfter });
     }
 
-    const user = getUserByEmail(data.email);
+    const user = await getUserByEmail(data.email);
     const valid = await verifyPassword(data.password, user?.passwordHash ?? null);
 
     if (!user || !valid) {

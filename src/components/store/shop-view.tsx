@@ -6,12 +6,12 @@ import { ProductCard } from "@/components/store/product-card";
 import { useI18n } from "@/components/providers/language-provider";
 import { CATEGORIES } from "@/lib/constants";
 import { categoryLabel } from "@/lib/labels";
-import type { Category, Product } from "@/lib/types";
+import type { CategorySlug, Product } from "@/lib/types";
 
 export function ShopView({ products }: { products: Product[] }) {
   const { t, language } = useI18n();
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<Category | "all">("all");
+  const [category, setCategory] = useState<CategorySlug | "all">("all");
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();

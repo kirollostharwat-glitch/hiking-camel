@@ -17,7 +17,7 @@ export const runtime = "nodejs";
 export async function GET() {
   try {
     await requireApiAdmin();
-    const categories = listCategories({ activeOnly: false });
+    const categories = await listCategories();
     return NextResponse.json({ categories }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);

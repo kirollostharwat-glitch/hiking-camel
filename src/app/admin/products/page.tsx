@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminProductsPage() {
   await requirePageAdmin();
-  return <ProductsManager initialProducts={listProducts()} />;
+  return <ProductsManager initialProducts={await listProducts()} />;
 }

@@ -33,7 +33,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const settings = getSettings();
+    const settings = await getSettings();
     const { reply, source } = await respondToChat(
       data.messages.slice(-AI_LIMITS.maxMessages),
       settings,

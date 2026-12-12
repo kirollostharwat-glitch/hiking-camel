@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { RATE_LIMITS } from "@/lib/constants";
-import { logActivity } from "@/lib/db";
+import { logActivityWithContext } from "@/lib/repo";
 import { getSettings, saveSetting } from "@/lib/repo";
 import {
   ApiError,
@@ -46,10 +46,12 @@ export async function PATCH(request: Request) {
     saveSetting("announcement_text_color", data.announcementTextColor ?? "#F5F0E1");
     saveSetting("promo_code_enabled", data.promoCodeEnabled ? "1" : "0");
 
-    logActivity("settings_updated", "Payment and store settings updated", {
-      id: admin.id,
-      email: admin.email,
-    });
+    logActivityWithContext(
+      "settings_updated",
+      "Payment and store settings updated",
+      admin.email,
+      "api",
+    );
 
     return NextResponse.json(
       { ok: true, settings: getSettings() },

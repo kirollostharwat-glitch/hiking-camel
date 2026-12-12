@@ -1,5 +1,5 @@
 import type {
-  Category,
+  CategorySlug,
   FulfillmentMethod,
   Language,
   OrderStatus,
@@ -46,7 +46,7 @@ export const PRE_ORDER_STATUS_LABELS: Record<PreOrderStatus, { en: string; ar: s
   cancelled: { en: "Cancelled", ar: "ملغي" },
 };
 
-export const CATEGORY_LABELS: Record<Category, { en: string; ar: string }> = {
+export const CATEGORY_LABELS: Record<CategorySlug, { en: string; ar: string }> = {
   packs: { en: "Backpacks", ar: "حقائب الظهر" },
   shelter: { en: "Tents & Shelter", ar: "الخيام والمبيت" },
   footwear: { en: "Footwear", ar: "أحذية المشي" },
@@ -83,6 +83,6 @@ export function preOrderStatusLabel(status: PreOrderStatus, language: Language):
   return labelFor(PRE_ORDER_STATUS_LABELS[status], language);
 }
 
-export function categoryLabel(category: Category, language: Language): string {
+export function categoryLabel(category: CategorySlug, language: Language): string {
   return labelFor(CATEGORY_LABELS[category], language);
 }

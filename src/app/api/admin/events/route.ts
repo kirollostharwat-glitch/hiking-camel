@@ -21,9 +21,9 @@ export async function GET() {
       controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "connected", timestamp: Date.now() })}\n\n`));
 
       // Send updates every 10 seconds
-      interval = setInterval(() => {
+      interval = setInterval(async () => {
         try {
-          const db = getDb();
+          const db = await getDb();
           
           // Get counts for real-time updates
           const stats = {

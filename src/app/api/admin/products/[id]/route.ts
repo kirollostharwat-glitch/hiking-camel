@@ -13,7 +13,7 @@ import {
   parseJson,
 } from "@/lib/security";
 import { productSchema, validate, type ProductInput } from "@/lib/validation";
-import type { Category } from "@/lib/types";
+import type { CategorySlug } from "@/lib/types";
 
 export const runtime = "nodejs";
 
@@ -31,7 +31,7 @@ function normaliseProduct(data: ProductInput) {
     discountPriceCents: data.discountPrice !== undefined && data.discountPrice !== null ? Math.round(data.discountPrice * 100) : null,
     stock: data.stock,
     lowStockThreshold: data.lowStockThreshold !== undefined && data.lowStockThreshold !== null ? data.lowStockThreshold : null,
-    category: data.category as Category,
+    category: data.category as CategorySlug,
     imageUrl: data.imageUrl || "/brand/logo-emblem.jpg",
     active: data.active ?? true,
     preorderEnabled: data.preorderEnabled ?? false,
@@ -45,6 +45,10 @@ function normaliseProduct(data: ProductInput) {
     specMaterialAr: data.specMaterialAr,
     specSizeNotesEn: data.specSizeNotesEn,
     specSizeNotesAr: data.specSizeNotesAr,
+    discountType: "none" as const,
+    discountValue: 0,
+    discountStartsAt: null,
+    discountEndsAt: null,
   };
 }
 
@@ -59,17 +63,19 @@ export async function PATCH(
     const { id } = await context.params;
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 
-    if (!getProduct(id)) throw new ApiError(404, "errors.notFound");
+    if (!await getProduct(id)) throw new ApiError(404, "errors.notFound");
 
     const body = await parseJson<unknown>(request);
     const data = validate(productSchema, body);
-    const product = updateProduct(id, normaliseProduct(data));
+    const product = await updateProduct(id, normaliseProduct(data));
     if (!product) throw new ApiError(404, "errors.notFound");
 
-    logActivity("product_updated", `Product updated: ${product.titleEn}`, {
-      id: admin.id,
-      email: admin.email,
-    });
+    logActivity(
+      "product_updated",
+      `Product updated: ${product.titleEn}`,
+      admin.email,
+      "api",
+    );
     after(async () => {
       await syncProductToSheet(product);
     });
@@ -91,14 +97,16 @@ export async function DELETE(
     const { id } = await context.params;
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const product = getProduct(id);
+    const product = await getProduct(id);
     if (!product) throw new ApiError(404, "errors.notFound");
 
-    deleteProduct(id);
-    logActivity("product_deleted", `Product deleted: ${product.titleEn}`, {
-      id: admin.id,
-      email: admin.email,
-    });
+    await deleteProduct(id);
+    logActivity(
+      "product_deleted",
+      `Product deleted: ${product.titleEn}`,
+      admin.email,
+      "api",
+    );
     after(async () => {
       await removeProductFromSheet(id);
     });

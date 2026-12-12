@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     const data = validate(preOrderSchema, body);
 
     const product =
-      data.kind === "product" && data.productId ? getProduct(data.productId) : null;
+      data.kind === "product" && data.productId ? await getProduct(data.productId) : null;
     if (data.kind === "product" && !product) {
       return errorResponse(
         new (await import("@/lib/security")).ApiError(404, "errors.notFound", {
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const preOrder = createPreOrder({
+    const preOrder = await createPreOrder({
       userId: user.id,
       productId: product?.id ?? null,
       kind: data.kind,
@@ -68,11 +68,13 @@ export async function POST(request: Request) {
     logActivity(
       "preorder_submitted",
       `${data.kind === "product" ? "Pre-order" : "Custom gear request"} from ${data.email}`,
-      { id: user.id, email: user.email },
+      user.email,
+      "api",
     );
 
     after(async () => {
-      await sendPreOrderAdminEmail(preOrder, getSettings());
+      const settings = await getSettings();
+      await sendPreOrderAdminEmail(preOrder, settings);
     });
 
     return NextResponse.json(

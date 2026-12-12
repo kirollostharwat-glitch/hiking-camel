@@ -297,7 +297,7 @@ export function CategoriesManager({
                   <div className="min-w-0">
                     <p className="font-medium text-ink truncate">{language === "ar" ? category.nameAr : category.nameEn}</p>
                     <p className="text-[11px] text-muted truncate">
-                      {categoryLabel(category.slug as import("@/lib/types").Category, language)} · {t("admin.sortOrder")}: {category.sortOrder}
+                      {categoryLabel(category.slug as import("@/lib/types").CategorySlug, language)} · {t("admin.sortOrder")}: {category.sortOrder}
                     </p>
                   </div>
                 </div>

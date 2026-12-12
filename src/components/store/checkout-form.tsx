@@ -187,7 +187,7 @@ export function CheckoutForm({
         body: JSON.stringify({ code: promoCode.trim().toUpperCase(), subtotal, language }),
         credentials: "same-origin",
       });
-      const data = await res.json();
+      const data = await res.json() as { error?: string; code: string; discountCents: number };
       if (!res.ok) {
         setPromoError(data.error || "checkout.promoInvalid");
         return;

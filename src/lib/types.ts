@@ -24,7 +24,7 @@ export type OrderStatus =
   | "delivered"
   | "cancelled";
 
-export type Category =
+export type CategorySlug =
   | "packs"
   | "shelter"
   | "footwear"
@@ -41,6 +41,8 @@ export interface User {
   role: Role;
   language: Language;
   provider: "credentials" | "google";
+  passwordHash: string | null;
+  sessionVersion: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,6 +50,15 @@ export interface User {
 export interface DbUser extends User {
   passwordHash: string | null;
   sessionVersion: number;
+}
+
+export interface DashboardStats {
+  ordersTotal: number;
+  ordersToday: number;
+  awaitingPayment: number;
+  revenueCents: number;
+  lowStock: number;
+  usersTotal: number;
 }
 
 export interface Product {
@@ -62,7 +73,7 @@ export interface Product {
   discountPriceCents: number | null;
   stock: number;
   lowStockThreshold: number | null;
-  category: Category;
+  category: CategorySlug;
   imageUrl: string;
   active: boolean;
   preorderEnabled: boolean;
@@ -76,6 +87,10 @@ export interface Product {
   specMaterialAr: string;
   specSizeNotesEn: string;
   specSizeNotesAr: string;
+  discountType: "none" | "fixed" | "percent";
+  discountValue: number;
+  discountStartsAt: string | null;
+  discountEndsAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -128,7 +143,7 @@ export interface OrderItem {
 export interface Order {
   id: string;
   orderNumber: string;
-  userId: string;
+  userId: string | null;
   customerName: string;
   phone: string;
   address: string;
@@ -163,8 +178,8 @@ export interface Order {
   verifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  items: OrderItem[];
-  userEmail?: string;
+  items?: OrderItem[];
+  userEmail: string | null;
 }
 
 export interface OrderListItem extends Omit<Order, "items"> {

@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     enforceRateLimit("order", request, RATE_LIMITS.order, user.id);
 
     // Check maintenance mode
-    const controls = getAllStoreControls();
+    const controls = await getAllStoreControls();
     const controlsMap = new Map(controls.map((c) => [c.key, c.value]));
     if (controlsMap.get("maintenance_mode") === "1") {
       throw new ApiError(409, "checkout.maintenanceMode");
@@ -86,7 +86,7 @@ export async function POST(request: Request) {
     });
 
     after(async () => {
-      const settings = getSettings();
+      const settings = await getSettings();
       await Promise.allSettled([sendOrderEmails(order, settings), syncOrderToSheet(order)]);
     });
 

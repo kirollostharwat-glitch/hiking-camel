@@ -187,9 +187,9 @@ function extractBudget(text: string): number | null {
   return Number.isFinite(value) && value >= 100 ? value * 100 : null;
 }
 
-function fallbackReply(messages: ChatMessage[], language: Language): string {
-  const settings = getSettings();
-  const products = listProducts({ activeOnly: true });
+async function fallbackReply(messages: ChatMessage[], language: Language): Promise<string> {
+  const settings = await getSettings();
+  const products = await listProducts({ activeOnly: true });
   const userMessages = messages.filter((message) => message.role === "user");
   const last = userMessages[userMessages.length - 1]?.content ?? "";
   const replyLang: Language = ARABIC_HINT.test(last) || language === "ar" && !/[a-z]{3,}/i.test(last) ? "ar" : "en";
@@ -265,10 +265,10 @@ export async function respondToChat(
   settings: StoreSettings,
   language: Language,
 ): Promise<{ reply: string; source: "ai" | "fallback" }> {
-  const products = listProducts({ activeOnly: true });
+  const products = await listProducts({ activeOnly: true });
   const aiReply = await callModel(messages, products, settings, language);
   if (aiReply) return { reply: aiReply, source: "ai" };
-  return { reply: fallbackReply(messages, language), source: "fallback" };
+  return { reply: await fallbackReply(messages, language), source: "fallback" };
 }
 
 export function chatGreeting(language: Language): string {

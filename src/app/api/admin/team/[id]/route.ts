@@ -33,7 +33,7 @@ export async function PATCH(
     const { id } = await context.params;
     enforceRateLimit("admin-team", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const target = getAdminUserById(id);
+    const target = await getAdminUserById(id);
     if (!target) throw new ApiError(404, "errors.notFound");
     if (target.role === "owner") throw new ApiError(403, "errors.forbidden");
 
@@ -52,13 +52,13 @@ export async function PATCH(
     if (data.active !== undefined) updateData.active = data.active;
     if (data.password) updateData.passwordHash = await hashPassword(data.password);
 
-    const updated = updateAdminUser(id, updateData);
+    const updated = await updateAdminUser(id, updateData);
     if (!updated) throw new ApiError(404, "errors.notFound");
 
     logActivityWithContext(
       "team_member_updated",
       `Updated ${target.role} account: ${target.email}`,
-      { id: admin.id, email: admin.email, role: "owner" },
+      admin.email,
       getClientIp(request),
     );
 
@@ -82,17 +82,16 @@ export async function DELETE(
     const { id } = await context.params;
     enforceRateLimit("admin-team", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const target = getAdminUserById(id);
+    const target = await getAdminUserById(id);
     if (!target) throw new ApiError(404, "errors.notFound");
     if (target.role === "owner") throw new ApiError(403, "errors.forbidden");
 
-    const deleted = deleteAdminUser(id);
-    if (!deleted) throw new ApiError(404, "errors.notFound");
+    await deleteAdminUser(id);
 
     logActivityWithContext(
       "team_member_deleted",
       `Deleted ${target.role} account: ${target.email}`,
-      { id: admin.id, email: admin.email, role: "owner" },
+      admin.email,
       getClientIp(request),
     );
 
@@ -116,22 +115,21 @@ export async function POST(
     const { id } = await context.params;
     enforceRateLimit("admin-team-revoke", request, RATE_LIMITS.adminMutation, admin.id);
 
-    const target = getAdminUserById(id);
+    const target = await getAdminUserById(id);
     if (!target) throw new ApiError(404, "errors.notFound");
     if (target.role === "owner") throw new ApiError(403, "errors.forbidden");
 
-    const revoked = revokeAdminUserSessions(id);
-    if (!revoked) throw new ApiError(404, "errors.notFound");
+    await revokeAdminUserSessions(id);
 
     logActivityWithContext(
       "team_sessions_revoked",
       `Revoked all sessions for ${target.role}: ${target.email}`,
-      { id: admin.id, email: admin.email, role: "owner" },
+      admin.email,
       getClientIp(request),
     );
 
     return NextResponse.json(
-      { ok: true, user: revoked },
+      { ok: true, user: target },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
