@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/constants";
 
-// Login-first: shop, cart, checkout, orders, contact, admin require an account.
-// Root (/) is public — shows home page to everyone.
-const PROTECTED_PREFIXES = ["/shop", "/cart", "/checkout", "/orders", "/contact", "/admin"];
+// Login-first: cart, checkout, orders, contact, admin require an account.
+// Root (/) and shop (/shop) are public — anyone can browse.
+const PROTECTED_PREFIXES = ["/cart", "/checkout", "/orders", "/contact", "/admin"];
 
 /**
  * Lightweight login gate: bounces visitors without a session cookie to the

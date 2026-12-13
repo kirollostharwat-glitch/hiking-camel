@@ -144,13 +144,11 @@ async function main() {
   );
 
   const shopNoAuth = await request("/shop");
-  const shopLocation = shopNoAuth.headers.get("location") || "";
   check(
-    "GET /shop is protected by middleware",
-    [302, 303, 307, 308].includes(shopNoAuth.status) && shopLocation.includes("/login"),
-    `${tag(shopNoAuth)} → ${shopLocation}`,
+    "GET /shop is public (no middleware redirect) for anonymous visitors",
+    shopNoAuth.status === 200,
+    `${tag(shopNoAuth)}`,
   );
-  check("Login redirect preserves the destination", shopLocation.includes("next=%2Fshop"), shopLocation);
 
   /* ── Client signup & session ─────────────────────────────────────────── */
   section("Client signup & session");
