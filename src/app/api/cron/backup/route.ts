@@ -1,11 +1,11 @@
 import { getSettings } from "@/lib/repo";
-import { createAndEmailBackup } from "@/lib/backup-cloudflare";
-import { getCloudflareEnv } from "@/lib/cloudflare-env";
+import { createAndEmailBackup } from "@/lib/backup";
 import { errorResponse, safeEqual } from "@/lib/security";
 import { escapeHtml } from "@/lib/security";
 import type { StoreSettings } from "@/lib/types";
 
-// No Node.js runtime - Cloudflare Workers only
+export const runtime = "nodejs";
+export const maxDuration = 120;
 
 function authorised(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim();
@@ -29,24 +29,8 @@ export async function GET(request: Request) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const settings = await getSettings();
-
-    // Get Cloudflare environment
-    const env = getCloudflareEnv();
-
-    // Create and email backup (includes SQL dump + Excel)
-    await createAndEmailBackup(env, async (emailInput) => {
-      const { sendEmail } = await import("@/lib/mailer");
-      // Convert base64 attachments to Buffer for Resend
-      const mailInput = {
-        ...emailInput,
-        attachments: emailInput.attachments?.map((att) => ({
-          ...att,
-          content: Buffer.from(att.content, "base64"),
-        })),
-      };
-      return sendEmail(mailInput);
-    });
+    // Create and email backup (local SQLite + Excel)
+    await createAndEmailBackup();
 
     return Response.json(
       {

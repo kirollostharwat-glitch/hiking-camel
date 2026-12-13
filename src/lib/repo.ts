@@ -1699,3 +1699,147 @@ export function toPublicUser(user: any): any {
   };
 }
 
+// ===================== Backup Snapshots =====================
+
+const BACKUP_SNAPSHOT_SELECT = `
+  SELECT * FROM backup_snapshots
+`;
+
+function mapBackupSnapshot(row: any): any {
+  return {
+    id: row.id,
+    filename: row.filename,
+    path: row.path,
+    sizeBytes: row.size_bytes,
+    productsCount: row.products_count,
+    ordersCount: row.orders_count,
+    usersCount: row.users_count,
+    integrityCheck: row.integrity_check,
+    createdAt: row.created_at,
+    verified: Boolean(row.verified),
+  };
+}
+
+export async function listBackupSnapshots(): Promise<any[]> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const rows = db.prepare(`${BACKUP_SNAPSHOT_SELECT} ORDER BY created_at DESC`).all();
+    return rows.map(mapBackupSnapshot);
+  } else {
+    const rows = await db.prepare(`${BACKUP_SNAPSHOT_SELECT} ORDER BY created_at DESC`).all();
+    return rows.map(mapBackupSnapshot);
+  }
+}
+
+export async function getBackupSnapshot(id: string): Promise<any | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare(`${BACKUP_SNAPSHOT_SELECT} WHERE id = ?`).get(id);
+    return row ? mapBackupSnapshot(row) : null;
+  } else {
+    const row = await db.prepare(`${BACKUP_SNAPSHOT_SELECT} WHERE id = ?`).bind(id).get();
+    return row ? mapBackupSnapshot(row) : null;
+  }
+}
+
+export async function createBackupSnapshotRecord(input: {
+  id: string;
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  productsCount: number;
+  ordersCount: number;
+  usersCount: number;
+  integrityCheck: string;
+  verified: boolean;
+}): Promise<any> {
+  const db = await getDb();
+  const current = now();
+  if (db instanceof DatabaseSync) {
+    db.prepare(`
+      INSERT INTO backup_snapshots (
+        id, filename, path, size_bytes, products_count, orders_count, users_count,
+        integrity_check, verified, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      input.id,
+      input.filename,
+      input.path,
+      input.sizeBytes,
+      input.productsCount,
+      input.ordersCount,
+      input.usersCount,
+      input.integrityCheck,
+      input.verified ? 1 : 0,
+      current,
+    );
+  } else {
+    await db.prepare(`
+      INSERT INTO backup_snapshots (
+        id, filename, path, size_bytes, products_count, orders_count, users_count,
+        integrity_check, verified, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      input.id,
+      input.filename,
+      input.path,
+      input.sizeBytes,
+      input.productsCount,
+      input.ordersCount,
+      input.usersCount,
+      input.integrityCheck,
+      input.verified ? 1 : 0,
+      current,
+    ).run();
+  }
+  return getBackupSnapshot(input.id);
+}
+
+export async function deleteBackupSnapshot(id: string): Promise<void> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    db.prepare("DELETE FROM backup_snapshots WHERE id = ?").run(id);
+  } else {
+    await db.prepare("DELETE FROM backup_snapshots WHERE id = ?").bind(id).run();
+  }
+}
+
+export async function getLatestBackupInfo(): Promise<any | null> {
+  const db = await getDb();
+  if (db instanceof DatabaseSync) {
+    const row = db.prepare(`${BACKUP_SNAPSHOT_SELECT} WHERE verified = 1 ORDER BY created_at DESC LIMIT 1`).get();
+    return row ? { timestamp: row.created_at, verified: Boolean(row.verified) } : null;
+  } else {
+    const row = await db.prepare(`${BACKUP_SNAPSHOT_SELECT} WHERE verified = 1 ORDER BY created_at DESC LIMIT 1`).get();
+    return row ? { timestamp: row.created_at, verified: Boolean(row.verified) } : null;
+  }
+}
+
+export async function pruneOldBackups(keep: number = 14): Promise<number> {
+  const db = await getDb();
+  const oldSnapshots = db instanceof DatabaseSync
+    ? db.prepare("SELECT id, path FROM backup_snapshots ORDER BY created_at DESC LIMIT -1 OFFSET ?").all(keep)
+    : await db.prepare("SELECT id, path FROM backup_snapshots ORDER BY created_at DESC LIMIT -1 OFFSET ?").bind(keep).all();
+
+  let deleted = 0;
+  for (const snap of oldSnapshots as { id: string; path: string }[]) {
+    try {
+      const fs = await import("node:fs");
+      if (fs.existsSync(snap.path)) fs.unlinkSync(snap.path);
+    } catch {}
+    if (db instanceof DatabaseSync) {
+      db.prepare("DELETE FROM backup_snapshots WHERE id = ?").run(snap.id);
+    } else {
+      await db.prepare("DELETE FROM backup_snapshots WHERE id = ?").bind(snap.id).run();
+    }
+    deleted++;
+  }
+  return deleted;
+}
+
+export function getBackupDir(): string {
+  const configured = process.env.BACKUP_DIR?.trim() || "./backups";
+  const nodePath = require("node:path");
+  return nodePath.isAbsolute(configured) ? configured : nodePath.join(process.cwd(), configured);
+}
+

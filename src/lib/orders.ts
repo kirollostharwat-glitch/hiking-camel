@@ -1,4 +1,4 @@
-import { getDb, logActivity, runInTransaction, DatabaseSync } from "./db";
+import { getDb, logActivity, runInTransaction, DatabaseSync, isCloudflareEnv } from "./db";
 import { ApiError } from "./security";
 import {
   getOrderById,
@@ -39,20 +39,48 @@ function generateOrderNumber(): string {
   return `HC-${yyyy}${mm}${dd}-${suffix}`;
 }
 
+/**
+ * Prepare a statement that works with both DatabaseSync (local) and D1 wrapper (Cloudflare).
+ */
+interface UnifiedStatement {
+  bind(...args: any[]): UnifiedStatement;
+  run(...args: any[]): { changes: number; lastInsertRowid: number | bigint };
+  get(...args: any[]): any;
+  all(...args: any[]): any[];
+}
+
+/**
+ * Prepare a statement that works with both DatabaseSync (local) and D1 wrapper (Cloudflare).
+ */
+function prepareStatement(db: Awaited<ReturnType<typeof getDb>>, sql: string): UnifiedStatement {
+  const stmt = db.prepare(sql);
+  if (isCloudflareEnv() && !(db instanceof DatabaseSync)) {
+    // D1 wrapper - returns a statement that supports .bind()
+    return stmt as unknown as UnifiedStatement;
+  } else {
+    // DatabaseSync - wrap to provide .bind() that calls .run() directly
+    return {
+      bind: (...args: any[]) => { stmt.run(...args); return {} as UnifiedStatement; },
+      run: (...args: any[]) => stmt.run(...args) as { changes: number; lastInsertRowid: number | bigint },
+      get: (...args: any[]) => stmt.get(...args),
+      all: (...args: any[]) => stmt.all(...args) as any[],
+    };
+  }
+}
+
 async function uniqueOrderNumber(): Promise<string> {
   const db = await getDb();
   if (db instanceof DatabaseSync) {
-    // Local SQLite path
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const candidate = generateOrderNumber();
       const exists = db.prepare("SELECT 1 FROM orders WHERE order_number = ?").get(candidate);
       if (!exists) return candidate;
     }
   } else {
-    // Cloudflare D1 path
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const candidate = generateOrderNumber();
-      const exists = await db.prepare("SELECT 1 FROM orders WHERE order_number = ?").bind(candidate).get();
+      const stmt = db.prepare("SELECT 1 FROM orders WHERE order_number = ?");
+      const exists = await stmt.bind(candidate).get();
       if (!exists) return candidate;
     }
   }
@@ -177,11 +205,9 @@ export async function createOrder(input: {
 
   const createdItems: OrderItem[] = await runInTransaction(async () => {
     const db = await getDb();
+    const stmt = (sql: string) => prepareStatement(db, sql);
 
-    // Type assertion for D1 wrapper (primary target is Cloudflare Workers)
-    const d1Db = db as any;
-
-    await d1Db.prepare(`
+    await stmt(`
       INSERT INTO orders (
         id, order_number, user_id, customer_name, phone, address, notes,
         payment_method, payment_status, status, fulfillment_method,
@@ -237,10 +263,9 @@ export async function createOrder(input: {
 
     const items: OrderItem[] = [];
     for (const { product, quantity } of resolved) {
-      const stockUpdate = await d1Db
-        .prepare("UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?")
-        .bind(quantity, now, product.id, quantity)
-        .run();
+      const stockUpdate = await stmt(
+        "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?"
+      ).bind(quantity, now, product.id, quantity).run();
       if (stockUpdate.changes !== 1) {
         throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
       }
@@ -249,7 +274,7 @@ export async function createOrder(input: {
       const lineTotal = product.priceCents * quantity;
       const originalUnitPriceCents = product.originalPriceCents ?? product.priceCents;
       const finalUnitPriceCents = product.discountPriceCents ?? product.priceCents;
-      await d1Db.prepare(`
+      await stmt(`
         INSERT INTO order_items (
           id, order_id, product_id, title_en, title_ar, image_url,
           unit_price_cents, original_unit_price_cents, final_unit_price_cents,
@@ -267,7 +292,7 @@ export async function createOrder(input: {
         finalUnitPriceCents,
         quantity,
         lineTotal,
-      ).run();
+      );
       items.push({
         id: itemId,
         orderId,
@@ -307,19 +332,19 @@ export async function createOrder(input: {
 
 async function restoreStock(orderId: string): Promise<void> {
   const db = await getDb();
-  const d1Db = db as any;
+  const stmt = (sql: string) => prepareStatement(db, sql);
 
-  const order = await d1Db.prepare("SELECT stock_restored FROM orders WHERE id = ?").bind(orderId).get() as
+  const order = await stmt("SELECT stock_restored FROM orders WHERE id = ?").bind(orderId).get() as
     | { stock_restored: number }
     | undefined;
   if (!order || order.stock_restored === 1) return;
 
-  const items = await d1Db.prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
+  const items = await stmt("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
   const now = new Date().toISOString();
   for (const item of items) {
-    await d1Db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
+    await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
   }
-  await d1Db.prepare("UPDATE orders SET stock_restored = 1, updated_at = ? WHERE id = ?").bind(now, orderId).run();
+  await stmt("UPDATE orders SET stock_restored = 1, updated_at = ? WHERE id = ?").bind(now, orderId).run();
 }
 
 export async function verifyInstaPay(
@@ -343,8 +368,8 @@ export async function verifyInstaPay(
 
   await runInTransaction(async () => {
     const db = await getDb();
-    const d1Db = db as any;
-    await d1Db.prepare(`
+    const stmt = (sql: string) => prepareStatement(db, sql);
+    await stmt(`
       UPDATE orders SET payment_status = 'verified', status = ?, admin_note = ?, verified_by = ?,
         verified_at = ?, updated_at = ? WHERE id = ?
     `).bind(nextStatus, note || existing.adminNote, admin.id, now, now, orderId).run();
@@ -373,8 +398,8 @@ export async function rejectInstaPay(
   await runInTransaction(async () => {
     await restoreStock(orderId);
     const db = await getDb();
-    const d1Db = db as any;
-    await d1Db.prepare(`
+    const stmt = (sql: string) => prepareStatement(db, sql);
+    await stmt(`
       UPDATE orders SET payment_status = 'rejected', status = 'cancelled', admin_note = ?,
         updated_at = ? WHERE id = ?
     `).bind(note || existing.adminNote, now, orderId).run();
@@ -406,8 +431,8 @@ export async function updateOrderStatus(
       await restoreStock(orderId);
     }
     const db = await getDb();
-    const d1Db = db as any;
-    await d1Db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(nextStatus, now, orderId).run();
+    const stmt = (sql: string) => prepareStatement(db, sql);
+    await stmt("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(nextStatus, now, orderId).run();
   });
 
   await logActivity(
@@ -553,46 +578,41 @@ export async function editOrder(
 
   await runInTransaction(async () => {
     const db = await getDb();
-    const d1Db = db as any;
+    const stmt = (sql: string) => prepareStatement(db, sql);
 
     for (const productId of productIds) {
       const before = previousQuantities.get(productId) ?? 0;
       const after = merged.get(productId) ?? 0;
       const delta = after - before;
       if (delta > 0) {
-        const update = await d1Db
-          .prepare("UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?")
-          .bind(delta, now, productId, delta)
-          .run();
+        const update = await stmt(
+          "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?"
+        ).bind(delta, now, productId, delta).run();
         if (update.changes !== 1) {
           throw new ApiError(409, "errors.stock", {
             fields: { items: "validation.stock" },
           });
         }
       } else if (delta < 0) {
-        await d1Db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(-delta, now, productId).run();
+        await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(-delta, now, productId).run();
       }
     }
 
     if (nextStatus === "cancelled") {
       for (const [productId, quantity] of merged.entries()) {
-        db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").run(
-          quantity,
-          now,
-          productId,
-        );
+        await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(quantity, now, productId).run();
       }
     }
 
-    db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
-    const insertItem = db.prepare(`
+    await stmt("DELETE FROM order_items WHERE order_id = ?").bind(orderId).run();
+    const insertItem = stmt(`
       INSERT INTO order_items (
         id, order_id, product_id, title_en, title_ar, image_url,
         unit_price_cents, quantity, line_total_cents
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const line of resolved) {
-      insertItem.run(
+      await insertItem.bind(
         crypto.randomUUID(),
         orderId,
         line.product.id,
@@ -610,7 +630,7 @@ export async function editOrder(
     const verifiedAt =
       nextPaymentStatus === "verified" ? existing.verifiedAt ?? now : null;
 
-    db.prepare(`
+    await stmt(`
       UPDATE orders SET
         customer_name = ?, phone = ?, address = ?, notes = ?,
         payment_method = ?, payment_status = ?, status = ?,
@@ -621,7 +641,7 @@ export async function editOrder(
         subtotal_cents = ?, total_cents = ?, admin_note = ?, stock_restored = ?,
         verified_by = ?, verified_at = ?, updated_at = ?
       WHERE id = ?
-    `).run(
+    `).bind(
       fields.customerName,
       fields.phone,
       address,
@@ -649,7 +669,7 @@ export async function editOrder(
       verifiedAt,
       now,
       orderId,
-    );
+    ).run();
   });
 
   await logActivity(
@@ -689,21 +709,21 @@ export async function deleteOrder(orderId: string, admin: SessionUser): Promise<
 
   await runInTransaction(async () => {
     const db = await getDb();
-    const d1Db = db as any;
+    const stmt = (sql: string) => prepareStatement(db, sql);
 
     // Restore stock if order is not cancelled
     if (existing.status !== "cancelled") {
-      const items = await d1Db.prepare("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
+      const items = await stmt("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
       for (const item of items) {
-        await d1Db.prepare("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
+        await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
       }
     }
 
     // Delete order items
-    await d1Db.prepare("DELETE FROM order_items WHERE order_id = ?").bind(orderId).run();
+    await stmt("DELETE FROM order_items WHERE order_id = ?").bind(orderId).run();
 
     // Delete order
-    await d1Db.prepare("DELETE FROM orders WHERE id = ?").bind(orderId).run();
+    await stmt("DELETE FROM orders WHERE id = ?").bind(orderId).run();
   });
 
   await logActivity("order_deleted", `Order ${existing.orderNumber} deleted`, admin.email, null);

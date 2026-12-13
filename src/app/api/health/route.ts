@@ -18,10 +18,12 @@ export async function GET() {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    console.error("[health] DB error:", error);
     return NextResponse.json(
       {
         ok: false,
         db: "error",
+        error: error instanceof Error ? error.message : String(error),
         timestamp: new Date().toISOString(),
       },
       { status: 503, headers: { "Cache-Control": "no-store" } },
