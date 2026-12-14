@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Generate a bcrypt hash for ADMIN_PASSWORD_HASH.
+ * Generate a password hash for ADMIN_PASSWORD_HASH using Web Crypto API (PBKDF2).
  * Usage: npm run admin:hash -- "your strong password"
  */
-import bcrypt from "bcryptjs";
+import { hashPassword } from "../src/lib/crypto.js";
 
 const password = process.argv.slice(2).join(" ");
 
@@ -17,9 +17,9 @@ if (password.length < 10) {
   process.exit(1);
 }
 
-const hash = await bcrypt.hash(password, 12);
-// Next.js expands `$NAME` in .env values, which would truncate a bcrypt hash.
-// Escape the dollar signs so the value survives @next/env parsing intact.
+const hash = await hashPassword(password);
+// Next.js expands `$NAME` in .env values, which would truncate the hash.
+ // Escape the dollar signs so the value survives @next/env parsing intact.
 const escaped = hash.replace(/\$/g, "\\$");
 console.log("\nADMIN_PASSWORD_HASH='%s'\n", escaped);
 console.log(

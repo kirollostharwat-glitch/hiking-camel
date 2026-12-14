@@ -4,6 +4,29 @@
 // @opennextjs/cloudflare doesn't export types in this version
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const config: any = {
+  default: {
+    override: {
+      wrapper: "cloudflare-node",
+      converter: "edge",
+      incrementalCache: "dummy",
+      tagCache: "dummy",
+      queue: "dummy",
+    },
+  },
+
+  middleware: {
+    external: true,
+    override: {
+      wrapper: "cloudflare-edge",
+      converter: "edge",
+      proxyExternalRequest: "fetch",
+    },
+  },
+
+  dangerous: {
+    enableCacheInterception: false,
+  },
+
   // Enable D1, R2, KV, Durable Objects bindings
   bindings: {
     DB: "hiking-camel-db",
@@ -21,17 +44,6 @@ const config: any = {
     "/cart/*": false,
     "/checkout/*": false,
     "/orders/*": false,
-  },
-
-  // Middleware configuration
-  middleware: {
-    // Enable for all routes except static assets
-    "/:path*": true,
-    "!/static/*": false,
-    "!/_next/static/*": false,
-    "!/favicon.ico": false,
-    "!/robots.txt": false,
-    "!/sitemap.xml": false,
   },
 
   // Incremental cache for ISR
@@ -58,4 +70,5 @@ const config: any = {
   reactServerComponents: true,
 };
 
+// OpenNext expects config.default to be the actual config object
 export default config;

@@ -2,9 +2,8 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { NextResponse } from "next/server";
-import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
-import { createHash } from "node:crypto";
+import { hashPassword, verifyPassword } from "./crypto";
 import {
   LANGUAGE_COOKIE,
   SESSION_COOKIE,
@@ -14,6 +13,9 @@ import { getUserById, getAdminUserByEmail } from "./repo";
 import { ApiError, getAppOrigin } from "./security";
 import type { AdminRole, DbUser, Language, SessionUser, User } from "./types";
 
+// Re-export for backward compatibility
+export { hashPassword, verifyPassword } from "./crypto";
+
 function getSecretKey(): Uint8Array {
   const secret = process.env.AUTH_SECRET;
   if (!secret || secret.length < 32) {
@@ -22,17 +24,6 @@ function getSecretKey(): Uint8Array {
     );
   }
   return new TextEncoder().encode(secret);
-}
-
-/**
- * Generate a stable dummy hash for timing-safe password verification
- * when the user doesn't have a password (Google-only accounts).
- * This is computed once per process from the AUTH_SECRET to avoid
- * a hardcoded constant.
- */
-function getDummyHash(): string {
-  const secret = process.env.AUTH_SECRET ?? "fallback-dummy-secret-change-me";
-  return createHash("sha256").update(secret + "|dummy-password-hash").digest("hex").slice(0, 53);
 }
 
 export function shouldUseSecureCookies(): boolean {
@@ -174,22 +165,7 @@ export async function requirePageAdmin(): Promise<SessionUser> {
   return user;
 }
 
-export async function verifyPassword(password: string, hash: string | null): Promise<boolean> {
-  if (!hash) {
-    // Equalise timing for Google-only accounts using a dynamic dummy hash.
-    await bcrypt.compare(password, getDummyHash());
-    return false;
-  }
-  try {
-    return await bcrypt.compare(password, hash);
-  } catch {
-    return false;
-  }
-}
 
-export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 12);
-}
 
 export function publicSessionUser(user: DbUser): SessionUser {
   return {

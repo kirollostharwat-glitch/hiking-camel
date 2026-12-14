@@ -8,9 +8,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { getDbSync, getBackupDir, now } from "./db";
-import { backupFilename, buildWorkbookBuffer } from "./excel";
+import { backupFilename, buildFullBackupData } from "./excel";
 import { sendEmail } from "./mailer";
-import { getSettings, createBackupSnapshotRecord, listBackupSnapshots, pruneOldBackups, getBackupSnapshot, deleteBackupSnapshot, getLatestBackupInfo } from "./repo";
+import { getSettings, createBackupSnapshotRecord, listBackupSnapshots, pruneOldBackups, getBackupSnapshot, deleteBackupSnapshot, getLatestBackupInfo, listUsers } from "./repo";
 import type { BackupSnapshot } from "./types";
 
 /* ── Types (matching original backup.ts exports) ─────────────────────────── */
@@ -206,14 +206,26 @@ export async function createAndEmailBackup(): Promise<void> {
   // Create backup
   const backupResult = await createVerifiedBackup();
 
-  // Build Excel workbook
-  const excelBuffer = await buildWorkbookBuffer();
-  const excelFilename = backupFilename().replace(".db", ".xlsx");
+  // Build CSV backup data (multiple CSV files)
+  const backupData = await buildFullBackupData();
+
+  // Prepare attachments
+  const attachments: Array<{ filename: string; content: string; contentType: string }> = [];
+  
+  for (const [filename, csvBytes] of Object.entries(backupData)) {
+    // Convert Uint8Array to base64
+    const base64 = btoa(String.fromCharCode(...new Uint8Array(csvBytes.buffer, csvBytes.byteOffset, csvBytes.byteLength)));
+    attachments.push({
+      filename,
+      content: base64,
+      contentType: "text/csv; charset=utf-8",
+    });
+  }
 
   // Send email with attachments
   await sendEmail({
-    to: settings.supportEmail,
-    subject: `Hiking Camel daily backup — ${timestamp}`,
+    to: (await getSettings()).supportEmail,
+    subject: `Hiking Camel daily backup — ${new Date().toLocaleDateString()}`,
     html: `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -231,24 +243,23 @@ export async function createAndEmailBackup(): Promise<void> {
       </td>
     </tr>
     <tr><td style="padding:30px 30px 10px;" align="left">
-      <p style="margin:0 0 16px;font-size:15px;line-height:1.75;color:#1E2418;">The automated daily backup for ${timestamp} has completed successfully.</p>
+      <p style="margin:0 0 16px;font-size:15px;line-height:1.75;color:#1E2418;">The automated daily backup for ${new Date().toLocaleDateString()} has completed successfully.</p>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F7F4EC;border-radius:14px;padding:16px 18px;margin:14px 0;">
-        <tr><td style="font-size:13px;color:#6B6F61;width:42%;vertical-align:top;">Backup File</td><td style="font-size:13px;color:#1E2418;font-weight:bold;vertical-align:top;">${backupResult.filename}</td></tr>
-        <tr><td style="font-size:13px;color:#6B6F61;">Size</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${(backupResult.sizeBytes / 1024 / 1024).toFixed(2)} MB</td></tr>
-        <tr><td style="font-size:13px;color:#6B6F61;">Products</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${backupResult.productsCount}</td></tr>
-        <tr><td style="font-size:13px;color:#6B6F61;">Orders</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${backupResult.ordersCount}</td></tr>
-        <tr><td style="font-size:13px;color:#6B6F61;">Users</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${backupResult.usersCount}</td></tr>
-        <tr><td style="font-size:13px;color:#6B6F61;">Integrity</td><td style="font-size:13px;color:#2F6B45;font-weight:bold;">${backupResult.integrityCheck}</td></tr>
+        <tr><td style="font-size:13px;color:#6B6F61;width:42%;vertical-align:top;">Backup Files</td><td style="font-size:13px;color:#1E2418;font-weight:bold;vertical-align:top;">${Object.keys(await buildFullBackupData()).join(", ")}</td></tr>
+        <tr><td style="font-size:13px;color:#6B6F61;">Size</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">CSV format (multiple files)</td></tr>
+        <tr><td style="font-size:13px;color:#6B6F61;">Products</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${(await getDbSync()).prepare("SELECT COUNT(*) AS c FROM products WHERE active = 1").get() as { c: number }}.c}</td></tr>
+        <tr><td style="font-size:13px;color:#6B6F61;">Orders</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${(await getDbSync()).prepare("SELECT COUNT(*) AS c FROM orders").get() as { c: number }}.c}</td></tr>
+        <tr><td style="font-size:13px;color:#6B6F61;">Users</td><td style="font-size:13px;color:#1E2418;font-weight:bold;">${(await getDbSync()).prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'customer'").get() as { c: number }}.c}</td></tr>
       </table>
-      <p style="font-size:13px;line-height:1.8;color:#6B6F61;">Both the SQLite database snapshot (.db) and Excel workbook (.xlsx) are attached.</p>
+      <p style="font-size:13px;line-height:1.8;color:#6B6F61;">All data exported as CSV files with UTF-8 encoding for Excel compatibility.</p>
     </td></tr>
     <tr><td style="padding:18px 30px 30px;" align="left">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #EFE9DB;padding-top:18px;">
         <tr><td style="font-size:12px;line-height:1.8;color:#6B6F61;">
           Questions? We're happy to help.<br>
-          <a href="mailto:${settings.supportEmail}" style="color:#3A462B;">${settings.supportEmail}</a>
+          <a href="mailto:hikingcameleg@gmail.com" style="color:#3A462B;">hikingcameleg@gmail.com</a>
           &nbsp;·&nbsp;
-          <a href="${settings.instagramUrl}" style="color:#8D673A;">@hikingcameleg</a>
+          <a href="https://instagram.com/hikingcameleg" style="color:#8D673A;">@hikingcameleg</a>
         </td></tr>
       </table>
     </td></tr>
@@ -259,19 +270,12 @@ export async function createAndEmailBackup(): Promise<void> {
 </td></tr>
 </table>
 </body></html>`,
-    text: `Hiking Camel daily backup for ${timestamp}. SQLite: ${backupResult.filename} (${(backupResult.sizeBytes / 1024 / 1024).toFixed(2)} MB, ${backupResult.productsCount} products, ${backupResult.ordersCount} orders, ${backupResult.usersCount} users, integrity: ${backupResult.integrityCheck}). Excel: ${excelFilename}. See attachments.`,
-    attachments: [
-      {
-        filename: backupResult.filename,
-        content: fs.readFileSync(backupResult.path),
-        contentType: "application/x-sqlite3",
-      },
-      {
-        filename: excelFilename,
-        content: Buffer.from(excelBuffer),
-        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      },
-    ],
+    text: `Hiking Camel daily backup. Multiple CSV files attached. See attachments.`,
+    attachments: Object.entries(await buildFullBackupData()).map(([filename, csvBytes]) => ({
+      filename,
+      content: Buffer.from(csvBytes.buffer, csvBytes.byteOffset, csvBytes.byteLength),
+      contentType: "text/csv; charset=utf-8",
+    })),
   });
 }
 

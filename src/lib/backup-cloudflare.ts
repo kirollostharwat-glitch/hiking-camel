@@ -1,7 +1,8 @@
 import { R2Bucket, createD1Wrapper, CloudflareEnv } from "./db-cloudflare";
 import { getDb, setCloudflareEnv } from "./db";
-import { listProducts, listAllOrdersWithItems, getSettings, getStoreControls } from "./repo";
+import { listProducts, listAllOrdersWithItems, getSettings, getStoreControls, listUsers } from "./repo";
 import { formatEGP } from "./format";
+import { buildFullBackupData, backupFilename } from "./excel";
 
 export interface BackupResult {
   id: string;
@@ -28,7 +29,7 @@ export interface BackupSnapshot {
 }
 
 /**
- * Create a verified backup using D1's native backup capabilities and store in R2.
+ * Create a verified backup using CSV export and store in R2.
  */
 export async function createVerifiedBackup(env: CloudflareEnv): Promise<BackupResult> {
   const db = createD1Wrapper(env);
@@ -41,48 +42,45 @@ export async function createVerifiedBackup(env: CloudflareEnv): Promise<BackupRe
     db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'customer'").bind().get() as Promise<{ count: number }>,
   ]);
 
-  // For D1, we can't use VACUUM INTO directly. Instead, we'll export data as SQL.
-  // D1 doesn't expose a direct backup API, so we create a logical backup.
+  // Generate full backup data (multiple CSV files)
+  const backupData = await buildFullBackupData();
   const timestamp = new Date().toISOString().replace(/[-:T.]/g, "").slice(0, 14);
-  const filename = `hiking-camel-${timestamp}.sql`;
-  const backupKey = `backups/${filename}`;
+  
+  // Store all CSV files in R2
+  const backupKeys: string[] = [];
+  let totalSize = 0;
+  
+  for (const [filename, csvBytes] of Object.entries(backupData)) {
+    const backupKey = `backups/${filename}`;
+    // Convert Uint8Array to ArrayBuffer (not SharedArrayBuffer)
+    const arrayBuffer = new ArrayBuffer(csvBytes.byteLength);
+    new Uint8Array(arrayBuffer).set(csvBytes);
+    await env.STORAGE.put(backupKey, arrayBuffer, {
+      httpMetadata: { contentType: "text/csv; charset=utf-8" },
+      customMetadata: {
+        productsCount: String(productsCount.count),
+        ordersCount: String(ordersCount.count),
+        usersCount: String(usersCount.count),
+        timestamp: new Date().toISOString(),
+      },
+    });
+    backupKeys.push(backupKey);
+    totalSize += csvBytes.length;
+  }
 
-  // Generate SQL dump
-  const dump = await generateSqlDump(db);
-  const dumpBytes = new TextEncoder().encode(dump);
-
-  // Store in R2
-  await env.STORAGE.put(backupKey, dumpBytes.buffer, {
-    httpMetadata: { contentType: "application/sql" },
-    customMetadata: {
-      productsCount: String(productsCount.count),
-      ordersCount: String(ordersCount.count),
-      usersCount: String(usersCount.count),
-      timestamp: new Date().toISOString(),
-    },
-  });
-
-  // Also create Excel backup
-  const excelKey = `backups/hiking-camel-${timestamp}.xlsx`;
-  const excelBytes = await generateExcelBackup(env);
-  await env.STORAGE.put(excelKey, excelBytes, {
-    httpMetadata: { contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-    customMetadata: {
-      productsCount: String(productsCount.count),
-      ordersCount: String(ordersCount.count),
-      usersCount: String(usersCount.count),
-    },
-  });
+  // Use the main orders CSV as the primary backup reference
+  const primaryFilename = `orders-${new Date().toISOString().replace(/[-:T.]/g, "").slice(0, 14)}.csv`;
+  const primaryKey = `backups/${primaryFilename}`;
 
   return {
     id: crypto.randomUUID(),
-    filename,
-    path: backupKey,
-    sizeBytes: dumpBytes.length,
+    filename: primaryFilename,
+    path: primaryKey,
+    sizeBytes: totalSize,
     productsCount: productsCount.count,
     ordersCount: ordersCount.count,
     usersCount: usersCount.count,
-    integrityCheck: "logical_dump",
+    integrityCheck: "csv_dump",
     verified: true,
   };
 }
@@ -198,7 +196,7 @@ export async function restoreBackup(env: CloudflareEnv, key: string): Promise<{ 
 }
 
 /**
- * Create Excel backup and email it (for cron job).
+ * Create CSV backup and email it (for cron job).
  */
 export async function createAndEmailBackup(env: CloudflareEnv, sendEmail: (input: { to: string; subject: string; html: string; text: string; attachments?: Array<{ filename: string; content: string; contentType: string }> }) => Promise<boolean>): Promise<void> {
   const timestamp = new Date().toISOString().replace(/[-:T.]/g, "").slice(0, 14);
@@ -206,33 +204,29 @@ export async function createAndEmailBackup(env: CloudflareEnv, sendEmail: (input
   // Set Cloudflare env for repo functions
   setCloudflareEnv(env);
 
-  // Generate SQL dump
-  const db = createD1Wrapper(env);
-  const sqlDump = await generateSqlDump(db);
-  const sqlBytes = new TextEncoder().encode(sqlDump);
-
-  // Generate Excel (placeholder for now)
-  const excelText = "Excel backup - implement with ExcelJS";
-  const excelBytes = new TextEncoder().encode(excelText);
+  // Generate full backup data (multiple CSV files)
+  const backupData = await buildFullBackupData();
 
   const storeEmail = (await getSettings()).supportEmail || "hikingcameleg@gmail.com";
+
+  // Prepare attachments
+  const attachments: Array<{ filename: string; content: string; contentType: string }> = [];
+  
+  for (const [filename, csvBytes] of Object.entries(backupData)) {
+    // Convert Uint8Array to base64 without Node.js Buffer
+    const base64 = btoa(String.fromCharCode(...new Uint8Array(csvBytes.buffer, csvBytes.byteOffset, csvBytes.byteLength)));
+    attachments.push({
+      filename,
+      content: base64,
+      contentType: "text/csv; charset=utf-8",
+    });
+  }
 
   await sendEmail({
     to: storeEmail,
     subject: `[Hiking Camel] Daily Backup - ${new Date().toLocaleDateString()}`,
     html: `<p>Daily backup attached.</p><p>Timestamp: ${new Date().toISOString()}</p>`,
     text: `Daily backup attached.\nTimestamp: ${new Date().toISOString()}`,
-    attachments: [
-      {
-        filename: `hiking-camel-${timestamp}.sql`,
-        content: Buffer.from(sqlBytes).toString("base64"),
-        contentType: "application/sql",
-      },
-      {
-        filename: `hiking-camel-${timestamp}.xlsx`,
-        content: Buffer.from(excelBytes).toString("base64"),
-        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      },
-    ],
+    attachments,
   });
 }
