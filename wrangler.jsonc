@@ -4,7 +4,7 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2024-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "account_id": "3aba367840ead232c7410baca18f633c",
+  "account_id": "959b1e7394da46a17e8d5e07b11c3d6c",
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "hiking-camel-db",
-      "database_id": "578eef48-9146-4b0a-a5b9-a1a86425df42"
+      "database_id": "44f601f3-0e61-4380-b9e3-ec904447ffb3"
     }
   ],
   "r2_buckets": [
@@ -25,13 +25,11 @@
   "kv_namespaces": [
     {
       "binding": "SESSIONS",
-      "id": "db4d8b84ef3f4f81b59b9fa3be089c29",
-      "preview_id": "62fa1275bf5b4005af79002ed1a9996c"
+      "id": "a120844f44164dc1bebf6939730c80cf"
     },
     {
       "binding": "RATE_LIMITS",
-      "id": "f502c1aa4ab64662af7554499e41c315",
-      "preview_id": "72e63411c8334c5197a966ecfa285bd4"
+      "id": "accf185eafef4e4a9cf654e66e8f57d1"
     }
   ],
   "durable_objects": {
