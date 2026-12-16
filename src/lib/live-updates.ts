@@ -132,7 +132,10 @@ export class LiveUpdates extends DurableObject<CloudflareEnv> {
 
 /**
  * Helper to get the LiveUpdates Durable Object stub.
+ * NOTE: Disabled since we're using polling instead of SSE.
+ * Re-enable when LIVE_UPDATES binding is added back to wrangler.jsonc.
  */
+/*
 export function getLiveUpdates(env: CloudflareEnv) {
   const id = env.LIVE_UPDATES.idFromName("global");
   return env.LIVE_UPDATES.get(id);
@@ -141,6 +144,7 @@ export function getLiveUpdates(env: CloudflareEnv) {
 /**
  * Broadcast a message to all connected admin clients.
  */
+/*
 export async function broadcastLiveUpdate(env: CloudflareEnv, message: LiveUpdateMessage): Promise<void> {
   const stub = getLiveUpdates(env);
   await stub.fetch(new Request("https://internal/broadcast", {
@@ -153,6 +157,7 @@ export async function broadcastLiveUpdate(env: CloudflareEnv, message: LiveUpdat
 /**
  * Broadcast order events.
  */
+/*
 export async function broadcastOrderCreated(env: CloudflareEnv, orderId: string): Promise<void> {
   await broadcastLiveUpdate(env, {
     type: "order_created",
@@ -176,7 +181,9 @@ export async function broadcastProductUpdated(env: CloudflareEnv, productId: str
     timestamp: Date.now(),
   });
 }
+*/
 
+/*
 export async function broadcastLowStockAlert(env: CloudflareEnv, productId: string, stock: number): Promise<void> {
   await broadcastLiveUpdate(env, {
     type: "low_stock_alert",
@@ -184,3 +191,4 @@ export async function broadcastLowStockAlert(env: CloudflareEnv, productId: stri
     timestamp: Date.now(),
   });
 }
+*/

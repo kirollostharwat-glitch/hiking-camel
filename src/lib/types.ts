@@ -59,6 +59,9 @@ export interface DashboardStats {
   revenueCents: number;
   lowStock: number;
   usersTotal: number;
+  activeOrders: number;
+  productsTotal: number;
+  preOrdersPending: number;
 }
 
 export interface Product {
@@ -272,6 +275,8 @@ export interface PromoCode {
   expiresAt: string | null;
   maxUses: number | null;
   usedCount: number;
+  startsAt: string | null;
+  minOrderCents: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -289,6 +294,17 @@ export interface PasswordResetToken {
   tokenHash: string;
   expiresAt: string;
   used: boolean;
+  createdAt: string;
+}
+
+export interface ContactMessageRow {
+  id: string;
+  userId: string | null;
+  name: string;
+  email: string;
+  message: string;
+  language: Language;
+  emailSent: number;
   createdAt: string;
 }
 

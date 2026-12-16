@@ -25,28 +25,28 @@ export async function PATCH(request: Request) {
     const body = await parseJson<unknown>(request);
     const data = validate(settingsSchema, body);
 
-    saveSetting("instapay_ipa", data.instapayIpa);
-    saveSetting("instapay_phone", data.instapayPhone);
-    saveSetting("support_email", data.supportEmail);
-    saveSetting("instagram_url", data.instagramUrl.replace(/\/$/, ""));
-    saveSetting("shipping_fee_cents", String(Math.round(data.shippingFee * 100)));
-    saveSetting("low_stock_threshold", String(data.lowStockThreshold));
-    saveSetting("pickup_enabled", data.pickupEnabled ? "1" : "0");
-    saveSetting("pickup_location_en", data.pickupLocationEn);
-    saveSetting("pickup_location_ar", data.pickupLocationAr);
-    saveSetting("pickup_hours_en", data.pickupHoursEn);
-    saveSetting("pickup_hours_ar", data.pickupHoursAr);
-    saveSetting("whatsapp_number", data.whatsappNumber);
-    saveSetting("announcement_enabled", data.announcementEnabled ? "1" : "0");
-    saveSetting("announcement_text_en", data.announcementTextEn ?? "");
-    saveSetting("announcement_text_ar", data.announcementTextAr ?? "");
-    saveSetting("announcement_link", data.announcementLink ?? "");
-    saveSetting("announcement_style", data.announcementStyle ?? "bar");
-    saveSetting("announcement_bg_color", data.announcementBgColor ?? "#4A6B3A");
-    saveSetting("announcement_text_color", data.announcementTextColor ?? "#F5F0E1");
-    saveSetting("promo_code_enabled", data.promoCodeEnabled ? "1" : "0");
+    await saveSetting("instapay_ipa", data.instapayIpa);
+    await saveSetting("instapay_phone", data.instapayPhone);
+    await saveSetting("support_email", data.supportEmail);
+    await saveSetting("instagram_url", data.instagramUrl.replace(/\/$/, ""));
+    await saveSetting("shipping_fee_cents", String(Math.round(data.shippingFee * 100)));
+    await saveSetting("low_stock_threshold", String(data.lowStockThreshold));
+    await saveSetting("pickup_enabled", data.pickupEnabled ? "1" : "0");
+    await saveSetting("pickup_location_en", data.pickupLocationEn);
+    await saveSetting("pickup_location_ar", data.pickupLocationAr);
+    await saveSetting("pickup_hours_en", data.pickupHoursEn);
+    await saveSetting("pickup_hours_ar", data.pickupHoursAr);
+    await saveSetting("whatsapp_number", data.whatsappNumber);
+    await saveSetting("announcement_enabled", data.announcementEnabled ? "1" : "0");
+    await saveSetting("announcement_text_en", data.announcementTextEn ?? "");
+    await saveSetting("announcement_text_ar", data.announcementTextAr ?? "");
+    await saveSetting("announcement_link", data.announcementLink ?? "");
+    await saveSetting("announcement_style", data.announcementStyle ?? "bar");
+    await saveSetting("announcement_bg_color", data.announcementBgColor ?? "#4A6B3A");
+    await saveSetting("announcement_text_color", data.announcementTextColor ?? "#F5F0E1");
+    await saveSetting("promo_code_enabled", data.promoCodeEnabled ? "1" : "0");
 
-    logActivityWithContext(
+    await logActivityWithContext(
       "settings_updated",
       "Payment and store settings updated",
       admin.email,
@@ -54,7 +54,7 @@ export async function PATCH(request: Request) {
     );
 
     return NextResponse.json(
-      { ok: true, settings: getSettings() },
+      { ok: true, settings: await getSettings() },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

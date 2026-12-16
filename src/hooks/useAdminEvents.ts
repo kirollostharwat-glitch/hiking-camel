@@ -17,7 +17,7 @@ export interface AdminEvent {
   timestamp: number;
 }
 
-export function useAdminEvents(enabled = true) {
+export function useAdminEvents(enabled = true, intervalMs = 10000) {
   const [stats, setStats] = useState<AdminStats>({
     totalOrders: 0,
     pendingOrders: 0,
@@ -26,60 +26,70 @@ export function useAdminEvents(enabled = true) {
     newCustomers: 0,
   });
   const [connected, setConnected] = useState(false);
-  const eventSourceRef = useRef<EventSource | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const connect = useCallback(() => {
+  const fetchStats = useCallback(async () => {
     if (!enabled) return;
     
-    // Close existing connection
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-    }
-
-    const es = new EventSource("/api/admin/events", { withCredentials: true });
-    eventSourceRef.current = es;
-
-    es.onopen = () => {
-      setConnected(true);
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-        reconnectTimeoutRef.current = null;
-      }
-    };
-
-    es.onmessage = (event) => {
-      try {
-        const data: AdminEvent = JSON.parse(event.data);
-        if (data.type === "stats" && data.payload) {
-          setStats(data.payload as AdminStats);
+    abortRef.current = new AbortController();
+    try {
+      const response = await fetch("/api/admin/events", {
+        credentials: "include",
+        signal: abortRef.current.signal,
+      });
+      
+      if (!response.ok) {
+        if (response.status === 401) {
+          setConnected(false);
+          return;
         }
-      } catch {
-        // Ignore parse errors
+        throw new Error(`HTTP ${response.status}`);
       }
-    };
-
-    es.onerror = () => {
+      
+      const data: { type: string; payload?: AdminStats } = await response.json();
+      if (data.type === "stats" && data.payload) {
+        setStats(data.payload);
+        setConnected(true);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      console.error("Admin events fetch failed:", error);
       setConnected(false);
-      es.close();
-      // Reconnect after 5 seconds
-      reconnectTimeoutRef.current = setTimeout(() => {
-        connect();
-      }, 5000);
-    };
+    }
   }, [enabled]);
 
+  const startPolling = useCallback(() => {
+    if (!enabled) return;
+    
+    // Initial fetch
+    fetchStats();
+    
+    // Set up interval
+    intervalRef.current = setInterval(() => {
+      fetchStats();
+    }, intervalMs);
+  }, [enabled, intervalMs, fetchStats]);
+
+  const stopPolling = useCallback(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    connect();
-    return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-      }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-    };
-  }, [connect, enabled]);
+    if (enabled) {
+      startPolling();
+    } else {
+      stopPolling();
+    }
+    return () => stopPolling();
+  }, [enabled, startPolling, stopPolling]);
 
   return { stats, connected };
 }

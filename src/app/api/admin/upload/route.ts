@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     }
 
     const saved = await saveProductImage(file);
-    logActivity(
+    await logActivity(
       "product_image_uploaded",
       `Product image uploaded: ${saved.path}`,
       admin.email,

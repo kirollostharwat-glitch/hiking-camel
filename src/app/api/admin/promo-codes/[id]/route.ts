@@ -25,7 +25,7 @@ export async function PATCH(
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 
     const { id } = await context.params;
-    const promoCode = getPromoCode(id);
+    const promoCode = await getPromoCode(id);
     if (!promoCode) throw new ApiError(404, "errors.notFound");
 
     const body = await parseJson<unknown>(request);
@@ -35,8 +35,8 @@ export async function PATCH(
       code: data.code,
       discountType: data.discountType,
       discountValue: data.discountValue,
-      isActive: data.isActive,
-      expiresAt: data.expiresAt ?? null,
+      active: data.isActive,
+      endsAt: data.expiresAt ?? null,
       maxUses: data.maxUses,
     });
 
@@ -59,10 +59,10 @@ export async function DELETE(
     enforceRateLimit("admin-mutation", request, RATE_LIMITS.adminMutation, admin.id);
 
     const { id } = await context.params;
-    const promoCode = getPromoCode(id);
+    const promoCode = await getPromoCode(id);
     if (!promoCode) throw new ApiError(404, "errors.notFound");
 
-    const deleted = deletePromoCode(id);
+    const deleted = await deletePromoCode(id);
     if (!deleted) throw new ApiError(404, "errors.notFound");
 
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });

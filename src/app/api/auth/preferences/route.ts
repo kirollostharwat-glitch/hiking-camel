@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     const data = validate(preferencesSchema, body);
 
     if (user.language !== data.language) {
-      updateUserLanguage(user.id, data.language);
+      await updateUserLanguage(user.id, data.language);
     }
 
     const response = NextResponse.json(

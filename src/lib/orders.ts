@@ -1,4 +1,4 @@
-import { getDb, logActivity, runInTransaction, DatabaseSync, isCloudflareEnv } from "./db";
+import { getDb, runInTransaction, queryOne, queryAll, execute } from "./db";
 import { ApiError } from "./security";
 import {
   getOrderById,
@@ -6,6 +6,8 @@ import {
   getPromoCodeByCode,
   getSettings,
   getShippingZone,
+  incrementPromoCodeUsage,
+  logActivityWithContext,
 } from "./repo";
 import type {
   DashboardStats,
@@ -39,694 +41,530 @@ function generateOrderNumber(): string {
   return `HC-${yyyy}${mm}${dd}-${suffix}`;
 }
 
-/**
- * Prepare a statement that works with both DatabaseSync (local) and D1 wrapper (Cloudflare).
- */
-interface UnifiedStatement {
-  bind(...args: any[]): UnifiedStatement;
-  run(...args: any[]): { changes: number; lastInsertRowid: number | bigint };
-  get(...args: any[]): any;
-  all(...args: any[]): any[];
-}
-
-/**
- * Prepare a statement that works with both DatabaseSync (local) and D1 wrapper (Cloudflare).
- */
-function prepareStatement(db: Awaited<ReturnType<typeof getDb>>, sql: string): UnifiedStatement {
-  const stmt = db.prepare(sql);
-  if (isCloudflareEnv() && !(db instanceof DatabaseSync)) {
-    // D1 wrapper - returns a statement that supports .bind()
-    return stmt as unknown as UnifiedStatement;
-  } else {
-    // DatabaseSync - wrap to provide .bind() that calls .run() directly
-    return {
-      bind: (...args: any[]) => { stmt.run(...args); return {} as UnifiedStatement; },
-      run: (...args: any[]) => stmt.run(...args) as { changes: number; lastInsertRowid: number | bigint },
-      get: (...args: any[]) => stmt.get(...args),
-      all: (...args: any[]) => stmt.all(...args) as any[],
-    };
-  }
-}
-
 async function uniqueOrderNumber(): Promise<string> {
-  const db = await getDb();
-  if (db instanceof DatabaseSync) {
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const candidate = generateOrderNumber();
-      const exists = db.prepare("SELECT 1 FROM orders WHERE order_number = ?").get(candidate);
-      if (!exists) return candidate;
-    }
-  } else {
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const candidate = generateOrderNumber();
-      const stmt = db.prepare("SELECT 1 FROM orders WHERE order_number = ?");
-      const exists = await stmt.bind(candidate).get();
-      if (!exists) return candidate;
-    }
+  for (let i = 0; i < 10; i += 1) {
+    const num = generateOrderNumber();
+    const existing = await queryOne<{ id: string }>(await getDb(), "SELECT id FROM orders WHERE order_number = ?", [num]);
+    if (!existing) return num;
   }
-  throw new ApiError(500, "errors.generic");
+  throw new Error("Unable to generate unique order number");
 }
-export async function createOrder(input: {
-  user: SessionUser;
-  fields: OrderFields;
-  receipt: ReceiptInput;
-  promoCode?: string | null;
-}): Promise<Order> {
-  const { user, fields, receipt, promoCode } = input;
-  const settings = await getSettings();
 
-  if (fields.paymentMethod === "instapay" && !receipt) {
-    throw new ApiError(400, "errors.receiptRequired", {
-      fields: { receipt: "validation.receiptRequired" },
+function calculateDiscount(subtotalCents: number, discountType: DiscountType, discountValue: number): number {
+  if (discountType === "percent") {
+    return Math.round(subtotalCents * discountValue / 100);
+  }
+  if (discountType === "fixed") {
+    return Math.min(discountValue * 100, subtotalCents);
+  }
+  return 0;
+}
+
+export async function createOrder(fields: OrderFields, user: SessionUser | null, receipt: ReceiptInput): Promise<Order> {
+  const db = await getDb();
+  const settings = await getSettings();
+  const current = new Date().toISOString();
+
+  // Validate and fetch products
+  const items: Array<{
+    product: Awaited<ReturnType<typeof getProduct>>;
+    quantity: number;
+    unitPriceCents: number;
+    originalUnitPriceCents: number | null;
+    finalUnitPriceCents: number | null;
+  }> = [];
+
+  let subtotalCents = 0;
+
+  for (const item of fields.items) {
+    const product = await getProduct(item.productId);
+    if (!product) throw new ApiError(400, "PRODUCT_NOT_FOUND", { fields: { productId: `Product ${item.productId} not found` } });
+    if (!product.active) throw new ApiError(400, "PRODUCT_INACTIVE", { fields: { productId: `Product ${product.titleEn} is not available` } });
+    if (product.stock < item.quantity) throw new ApiError(400, "INSUFFICIENT_STOCK", { fields: { productId: `Only ${product.stock} left for ${product.titleEn}` } });
+
+    // Determine unit price (apply product-level discount if active)
+    let unitPriceCents = product.priceCents;
+    let originalUnitPriceCents: number | null = product.priceCents;
+    let finalUnitPriceCents: number | null = product.priceCents;
+
+    if (product.discountType !== "none" && product.discountValue > 0) {
+      const now_ = new Date();
+      const startsAt = product.discountStartsAt ? new Date(product.discountStartsAt) : null;
+      const endsAt = product.discountEndsAt ? new Date(product.discountEndsAt) : null;
+      if ((!startsAt || startsAt <= now_) && (!endsAt || endsAt >= now_)) {
+        if (product.discountType === "percent") {
+          finalUnitPriceCents = Math.round(product.priceCents * (1 - product.discountValue / 100));
+        } else {
+          finalUnitPriceCents = Math.max(0, product.priceCents - product.discountValue * 100);
+        }
+        unitPriceCents = finalUnitPriceCents;
+      }
+    }
+
+    const lineTotal = unitPriceCents * item.quantity;
+    subtotalCents += lineTotal;
+
+    items.push({
+      product,
+      quantity: item.quantity,
+      unitPriceCents,
+      originalUnitPriceCents,
+      finalUnitPriceCents,
     });
   }
-  if (fields.paymentMethod === "cod" && receipt) {
-    throw new ApiError(400, "errors.invalidRequest");
+
+  // Promo code discount
+  let promoCodeId: string | null = null;
+  let promoDiscountCents = 0;
+  if (fields.promoCode) {
+    const promoResult = await validateAndUsePromoCode(fields.promoCode, subtotalCents);
+    if (promoResult) {
+      promoCodeId = promoResult.promoCode.id;
+      promoDiscountCents = promoResult.discountCents;
+    }
   }
 
-  const merged = new Map<string, number>();
-  for (const item of fields.items) {
-    const next = (merged.get(item.productId) ?? 0) + item.quantity;
-    if (next > 10) {
-      throw new ApiError(400, "errors.invalidRequest", {
-        fields: { items: "validation.quantity" },
-      });
-    }
-    merged.set(item.productId, next);
-  }
-
-  const resolved = await Promise.all(Array.from(merged.entries()).map(async ([productId, quantity]) => {
-    const product = await getProduct(productId);
-    if (!product || !product.active) {
-      throw new ApiError(409, "errors.productUnavailable");
-    }
-    if (product.stock < quantity) {
-      throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
-    }
-    return { product, quantity };
-  }));
-
-  const subtotalCents = resolved.reduce(
-    (sum, line) => sum + line.product.priceCents * line.quantity,
-    0,
-  );
-
-  const fulfillmentMethod = fields.fulfillmentMethod;
-  let shippingFee = 0;
+  // Shipping
   let shippingZoneId: string | null = null;
   let shippingZoneNameEn: string | null = null;
   let shippingZoneNameAr: string | null = null;
+  let shippingFeeCents = 0;
 
-  if (fulfillmentMethod === "pickup") {
-    if (!settings.pickupEnabled) {
-      throw new ApiError(409, "errors.pickupUnavailable", {
-        fields: { fulfillmentMethod: "errors.pickupUnavailable" },
-      });
-    }
-  } else if (fields.shippingZoneId) {
+  if (fields.fulfillmentMethod === "delivery" && fields.shippingZoneId) {
     const zone = await getShippingZone(fields.shippingZoneId);
-    if (!zone || !zone.active) {
-      throw new ApiError(409, "errors.zoneUnavailable", {
-        fields: { shippingZoneId: "errors.zoneUnavailable" },
-      });
+    if (zone && zone.active) {
+      shippingZoneId = zone.id;
+      shippingZoneNameEn = zone.nameEn;
+      shippingZoneNameAr = zone.nameAr;
+      shippingFeeCents = zone.feeCents;
     }
-    shippingZoneId = zone.id;
-    shippingZoneNameEn = zone.nameEn;
-    shippingZoneNameAr = zone.nameAr;
-    shippingFee = Math.max(0, zone.feeCents);
-  } else {
-    shippingFee = Math.max(0, settings.shippingFeeCents);
-  }
-
-  const pickupLocation =
-    fields.language === "ar" ? settings.pickupLocationAr : settings.pickupLocationEn;
-  const address =
-    fulfillmentMethod === "pickup" ? fields.address.trim() || pickupLocation : fields.address;
-
-  // Handle promo code
-  let promoDiscountCents = 0;
-  let promoCodeId: string | null = null;
-  let discountType: "none" | "fixed" | "percent" = "none";
-  let discountValue = 0;
-  let discountReason: string | null = null;
-
-  if (promoCode && promoCode.trim() && settings.promoCodeEnabled) {
-    const promo = await getPromoCodeByCode(promoCode.trim().toUpperCase());
-    if (promo && promo.isActive) {
-      if (!promo.expiresAt || new Date(promo.expiresAt) >= new Date()) {
-        if (promo.maxUses === null || promo.usedCount < promo.maxUses) {
-          if (promo.discountType === "percentage") {
-            promoDiscountCents = Math.round((subtotalCents * promo.discountValue) / 100);
-            discountType = "percent";
-            discountValue = promo.discountValue;
-          } else {
-            promoDiscountCents = promo.discountValue * 100;
-            discountType = "fixed";
-            discountValue = promo.discountValue;
-          }
-          if (promoDiscountCents > subtotalCents) {
-            promoDiscountCents = subtotalCents;
-          }
-          promoCodeId = promo.id;
-          discountReason = `Promo code: ${promo.code}`;
-        }
-      }
+  } else if (fields.fulfillmentMethod === "pickup") {
+    const pickupEnabled = await getStoreControl("pickup_enabled");
+    if (!pickupEnabled || pickupEnabled.value !== "1") {
+      throw new ApiError(400, "PICKUP_DISABLED", { message: "Store pickup is currently disabled" });
     }
   }
 
-  const totalCents = subtotalCents + shippingFee - promoDiscountCents;
-  const paymentStatus: PaymentStatus =
-    fields.paymentMethod === "instapay" ? "pending_verification" : "cod_unpaid";
-  const status: OrderStatus =
-    fields.paymentMethod === "instapay" ? "pending_payment_verification" : "pending_confirmation";
-  const now = new Date().toISOString();
-  const orderId = crypto.randomUUID();
+  // Admin discount (not applicable on customer orders)
+  const adminDiscountCents = 0;
+  const adminDiscountType: "fixed" | "percent" | null = null;
+  const adminDiscountValue: number | null = null;
+
+  // Calculate total
+  const discountCents = calculateDiscount(subtotalCents, fields.discountType, fields.discountValue);
+  const totalCents = subtotalCents - discountCents - promoDiscountCents + shippingFeeCents;
+
   const orderNumber = await uniqueOrderNumber();
+  const orderId = crypto.randomUUID();
 
-  const createdItems: OrderItem[] = await runInTransaction(async () => {
-    const db = await getDb();
-    const stmt = (sql: string) => prepareStatement(db, sql);
-
-    await stmt(`
+  // Create order and items in transaction
+  return runInTransaction(async (tx: Awaited<ReturnType<typeof getDb>>) => {
+    // Insert order
+    await execute(tx, `
       INSERT INTO orders (
-        id, order_number, user_id, customer_name, phone, address, notes,
+        id, order_number, user_id, user_email, customer_name, phone, address, notes,
         payment_method, payment_status, status, fulfillment_method,
         shipping_zone_id, shipping_zone_name_en, shipping_zone_name_ar, shipping_fee_cents,
         discount_type, discount_value, discount_cents, discount_reason,
         promo_code_id, promo_discount_cents,
-        subtotal_cents, total_cents,
-        language, transaction_ref, receipt_path, receipt_mime, receipt_size,
-        admin_note, stock_restored, verified_by, verified_at, created_at, updated_at,
-        promo_code_id, promo_discount_cents, admin_discount_cents, admin_discount_type, admin_discount_value
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(
-      orderId,
-      orderNumber,
-      user.id,
+        admin_discount_cents, admin_discount_type, admin_discount_value,
+        subtotal_cents, total_cents, language,
+        transaction_ref, receipt_path, receipt_mime, receipt_size,
+        admin_note, stock_restored, verified_by, verified_at,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?)
+    `, [
+      orderId, orderNumber,
+      user?.id ?? null,
+      user?.email ?? fields.email ?? null,
       fields.customerName,
       fields.phone,
-      address,
-      fields.notes,
+      fields.address,
+      fields.notes ?? null,
       fields.paymentMethod,
-      paymentStatus,
-      status,
-      fulfillmentMethod,
+      fields.paymentMethod === "instapay" ? "pending_verification" : "cod_unpaid",
+      "pending_confirmation",
+      fields.fulfillmentMethod,
       shippingZoneId,
       shippingZoneNameEn,
       shippingZoneNameAr,
-      shippingFee,
-      discountType,
-      discountValue,
-      0,
-      discountReason,
+      shippingFeeCents,
+      fields.discountType,
+      fields.discountValue,
+      discountCents,
+      fields.discountReason ?? null,
       promoCodeId,
       promoDiscountCents,
+      adminDiscountCents,
+      adminDiscountType,
+      adminDiscountValue,
       subtotalCents,
       totalCents,
       fields.language,
-      fields.transactionRef,
+      fields.transactionRef ?? null,
       receipt?.path ?? null,
       receipt?.mime ?? null,
       receipt?.size ?? null,
-      "",
-      0,
       null,
-      null,
-      now,
-      now,
-      promoCodeId,
-      promoDiscountCents,
-      0,
-      null,
-      null,
-    );
+      current,
+      current,
+    ]);
 
-    const items: OrderItem[] = [];
-    for (const { product, quantity } of resolved) {
-      const stockUpdate = await stmt(
-        "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?"
-      ).bind(quantity, now, product.id, quantity).run();
-      if (stockUpdate.changes !== 1) {
-        throw new ApiError(409, "errors.stock", { fields: { items: "validation.stock" } });
-      }
-
+    // Insert order items and decrement stock
+    for (const item of items) {
       const itemId = crypto.randomUUID();
-      const lineTotal = product.priceCents * quantity;
-      const originalUnitPriceCents = product.originalPriceCents ?? product.priceCents;
-      const finalUnitPriceCents = product.discountPriceCents ?? product.priceCents;
-      await stmt(`
+      const lineTotal = item.unitPriceCents * item.quantity;
+      await execute(tx, `
         INSERT INTO order_items (
           id, order_id, product_id, title_en, title_ar, image_url,
           unit_price_cents, original_unit_price_cents, final_unit_price_cents,
           quantity, line_total_cents
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind(
-        itemId,
-        orderId,
-        product.id,
-        product.titleEn,
-        product.titleAr,
-        product.imageUrl,
-        product.priceCents,
-        originalUnitPriceCents,
-        finalUnitPriceCents,
-        quantity,
-        lineTotal,
-      );
-      items.push({
-        id: itemId,
-        orderId,
-        productId: product.id,
-        titleEn: product.titleEn,
-        titleAr: product.titleAr,
-        imageUrl: product.imageUrl,
-        unitPriceCents: product.priceCents,
-        originalUnitPriceCents,
-        finalUnitPriceCents,
-        quantity,
-        lineTotalCents: lineTotal,
-      });
+      `, [
+        itemId, orderId, item.product!.id, item.product!.titleEn, item.product!.titleAr, item.product!.imageUrl,
+        item.unitPriceCents, item.originalUnitPriceCents, item.finalUnitPriceCents,
+        item.quantity, lineTotal,
+      ]);
+
+      // Decrement stock
+      await execute(tx, "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?", [item.quantity, current, item.product!.id]);
     }
 
-    // Increment promo code usage count
+    // Increment promo code usage
     if (promoCodeId) {
-      db.prepare("UPDATE promo_codes SET used_count = used_count + 1, updated_at = ? WHERE id = ?").run(now, promoCodeId);
+      await incrementPromoCodeUsage(promoCodeId);
     }
 
-    return items;
+    // Log activity
+    await logActivityWithContext("order_created", `Order ${orderNumber} created`, user ? { id: user.id, email: user.email, role: user.role } : (fields.email ?? "unknown"), null);
+
+    // Return full order
+    const order = await getOrderById(orderId);
+    if (!order) throw new Error("Failed to retrieve created order");
+    return order;
   });
-
-  await logActivity(
-    "order_created",
-    `Order ${orderNumber} placed — ${fields.paymentMethod} — ${totalCents / 100} EGP`,
-    user.email,
-    null,
-  );
-
-  const order = await getOrderById(orderId);
-  if (!order) throw new ApiError(500, "errors.generic");
-  order.userEmail = user.email;
-  order.items = createdItems;
-  return order;
 }
 
-async function restoreStock(orderId: string): Promise<void> {
+// Re-export validateAndUsePromoCode from repo for internal use
+import { validateAndUsePromoCode } from "./repo";
+import crypto from "node:crypto";
+import { getStoreControl } from "./repo";
+
+export async function verifyInstaPay(orderId: string, admin: SessionUser, transactionRef: string): Promise<{ order: Order; changed: boolean }> {
   const db = await getDb();
-  const stmt = (sql: string) => prepareStatement(db, sql);
+  const current = new Date().toISOString();
 
-  const order = await stmt("SELECT stock_restored FROM orders WHERE id = ?").bind(orderId).get() as
-    | { stock_restored: number }
-    | undefined;
-  if (!order || order.stock_restored === 1) return;
+  return runInTransaction(async (tx: Awaited<ReturnType<typeof getDb>>) => {
+    const order = await getOrderById(orderId);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND");
+    if (order.paymentMethod !== "instapay") throw new ApiError(400, "NOT_INSTAPAY_ORDER");
+    if (order.paymentStatus === "verified") throw new ApiError(400, "ALREADY_VERIFIED");
 
-  const items = await stmt("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
-  const now = new Date().toISOString();
-  for (const item of items) {
-    await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
-  }
-  await stmt("UPDATE orders SET stock_restored = 1, updated_at = ? WHERE id = ?").bind(now, orderId).run();
-}
+    await execute(tx, `
+      UPDATE orders
+      SET payment_status = 'verified', status = 'confirmed', transaction_ref = ?, verified_by = ?, verified_at = ?, updated_at = ?
+      WHERE id = ?
+    `, [transactionRef, admin.id, current, current, orderId]);
 
-export async function verifyInstaPay(
-  orderId: string,
-  admin: SessionUser,
-  note: string,
-): Promise<{ order: Order; changed: boolean; previousPaymentStatus: PaymentStatus }> {
-  const existing = await getOrderById(orderId);
-  if (!existing) throw new ApiError(404, "errors.notFound");
-  if (existing.paymentMethod !== "instapay") {
-    throw new ApiError(409, "errors.invalidRequest");
-  }
+    await logActivityWithContext("order_payment_verified", `Order ${order.orderNumber} payment verified via InstaPay`, admin, null);
 
-  const changed = existing.paymentStatus !== "verified";
-  const now = new Date().toISOString();
-  const nextStatus: OrderStatus =
-    existing.status === "pending_payment_verification" ||
-    existing.status === "pending_confirmation"
-      ? "confirmed"
-      : existing.status;
-
-  await runInTransaction(async () => {
-    const db = await getDb();
-    const stmt = (sql: string) => prepareStatement(db, sql);
-    await stmt(`
-      UPDATE orders SET payment_status = 'verified', status = ?, admin_note = ?, verified_by = ?,
-        verified_at = ?, updated_at = ? WHERE id = ?
-    `).bind(nextStatus, note || existing.adminNote, admin.id, now, now, orderId).run();
+    const updated = await getOrderById(orderId);
+    if (!updated) throw new Error("Failed to retrieve updated order");
+    return { order: updated, changed: true };
   });
-
-  await logActivity("payment_verified", `Payment verified for order ${existing.orderNumber}`, admin.email, null);
-  const order = await getOrderById(orderId);
-  if (!order) throw new ApiError(500, "errors.generic");
-  return { order, changed, previousPaymentStatus: existing.paymentStatus };
 }
 
-export async function rejectInstaPay(
-  orderId: string,
-  admin: SessionUser,
-  note: string,
-): Promise<{ order: Order; changed: boolean; previousPaymentStatus: PaymentStatus }> {
-  const existing = await getOrderById(orderId);
-  if (!existing) throw new ApiError(404, "errors.notFound");
-  if (existing.paymentMethod !== "instapay") {
-    throw new ApiError(409, "errors.invalidRequest");
-  }
+export async function rejectInstaPay(orderId: string, admin: SessionUser, reason: string): Promise<{ order: Order; changed: boolean }> {
+  const db = await getDb();
+  const current = new Date().toISOString();
 
-  const changed = existing.paymentStatus !== "rejected";
-  const now = new Date().toISOString();
+  return runInTransaction(async (tx: Awaited<ReturnType<typeof getDb>>) => {
+    const order = await getOrderById(orderId);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND");
+    if (order.paymentMethod !== "instapay") throw new ApiError(400, "NOT_INSTAPAY_ORDER");
+    if (order.paymentStatus === "rejected") throw new ApiError(400, "ALREADY_REJECTED");
 
-  await runInTransaction(async () => {
-    await restoreStock(orderId);
-    const db = await getDb();
-    const stmt = (sql: string) => prepareStatement(db, sql);
-    await stmt(`
-      UPDATE orders SET payment_status = 'rejected', status = 'cancelled', admin_note = ?,
-        updated_at = ? WHERE id = ?
-    `).bind(note || existing.adminNote, now, orderId).run();
+    await execute(tx, `
+      UPDATE orders
+      SET payment_status = 'rejected', status = 'cancelled', discount_reason = ?, updated_at = ?
+      WHERE id = ?
+    `, [reason, current, orderId]);
+
+    // Restore stock
+    if (order.items) {
+      for (const item of order.items) {
+        await execute(tx, "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?", [item.quantity, current, item.productId]);
+      }
+    }
+    await execute(tx, "UPDATE orders SET stock_restored = 1 WHERE id = ?", [orderId]);
+
+    await logActivityWithContext("order_payment_rejected", `Order ${order.orderNumber} payment rejected: ${reason}`, admin, null);
+
+    const updated = await getOrderById(orderId);
+    if (!updated) throw new Error("Failed to retrieve updated order");
+    return { order: updated, changed: true };
   });
-
-  await logActivity("payment_rejected", `Payment rejected for order ${existing.orderNumber}`, admin.email, null);
-  const order = await getOrderById(orderId);
-  if (!order) throw new ApiError(500, "errors.generic");
-  return { order, changed, previousPaymentStatus: existing.paymentStatus };
 }
 
-export async function updateOrderStatus(
-  orderId: string,
-  admin: SessionUser,
-  nextStatus: OrderStatus,
-): Promise<{ order: Order; previousStatus: OrderStatus; changed: boolean }> {
-  const existing = await getOrderById(orderId);
-  if (!existing) throw new ApiError(404, "errors.notFound");
-  if (existing.status === nextStatus) {
-    return { order: existing, previousStatus: existing.status, changed: false };
-  }
-  if (existing.status === "cancelled" && nextStatus !== "cancelled") {
-    throw new ApiError(409, "errors.invalidStatus", { fields: { status: "errors.invalidStatus" } });
-  }
+export async function updateOrderStatus(orderId: string, status: OrderStatus, admin: SessionUser): Promise<{ order: Order; changed: boolean }> {
+  const db = await getDb();
+  const current = new Date().toISOString();
 
-  const now = new Date().toISOString();
-  await runInTransaction(async () => {
-    if (nextStatus === "cancelled") {
-      await restoreStock(orderId);
+  const validTransitions: Record<OrderStatus, OrderStatus[]> = {
+    pending_confirmation: ["confirmed", "cancelled"],
+    pending_payment_verification: ["confirmed", "cancelled"],
+    confirmed: ["shipped", "cancelled"],
+    shipped: ["delivered", "cancelled"],
+    delivered: [],
+    cancelled: [],
+  };
+
+  return runInTransaction(async (tx: Awaited<ReturnType<typeof getDb>>) => {
+    const order = await getOrderById(orderId);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND");
+
+    const allowed = validTransitions[order.status] ?? [];
+    if (!allowed.includes(status)) {
+      throw new ApiError(400, "INVALID_STATUS_TRANSITION", { fields: { status: `Cannot change from ${order.status} to ${status}` } });
     }
-    const db = await getDb();
-    const stmt = (sql: string) => prepareStatement(db, sql);
-    await stmt("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(nextStatus, now, orderId).run();
+
+    // If cancelling, restore stock (if not already restored)
+    if (status === "cancelled" && !order.stockRestored && order.items) {
+      for (const item of order.items) {
+        await execute(tx, "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?", [item.quantity, current, item.productId]);
+      }
+      await execute(tx, "UPDATE orders SET stock_restored = 1 WHERE id = ?", [orderId]);
+    }
+
+    await execute(tx, "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?", [status, current, orderId]);
+
+    await logActivityWithContext("order_status_changed", `Order ${order.orderNumber} status changed from ${order.status} to ${status}`, admin, null);
+
+    const updated = await getOrderById(orderId);
+    if (!updated) throw new Error("Failed to retrieve updated order");
+    return { order: updated, changed: true };
   });
-
-  await logActivity(
-    "order_status_changed",
-    `Order ${existing.orderNumber}: ${existing.status} → ${nextStatus}`,
-    admin.email,
-    null,
-  );
-  const order = await getOrderById(orderId);
-  if (!order) throw new ApiError(500, "errors.generic");
-  return { order, previousStatus: existing.status, changed: true };
 }
 
-export function discountFor(
-  subtotalCents: number,
-  type: DiscountType,
-  value: number,
-): number {
-  if (type === "none") return 0;
-  const safeValue = Math.max(0, value);
-  const raw =
-    type === "fixed"
-      ? Math.round(safeValue)
-      : Math.round((subtotalCents * Math.min(safeValue, 100)) / 100);
-  return Math.min(Math.max(raw, 0), subtotalCents);
+function discountFor(order: Order, type: "admin" | "promo"): number {
+  if (type === "admin") return order.adminDiscountCents;
+  return order.promoDiscountCents;
 }
 
-export async function editOrder(
-  orderId: string,
-  admin: SessionUser,
-  fields: OrderEditFields,
-): Promise<{ order: Order; previousStatus: OrderStatus; changed: boolean }> {
-  const existing = await getOrderById(orderId);
-  if (!existing) throw new ApiError(404, "errors.notFound");
-  if (existing.status === "cancelled") {
-    throw new ApiError(409, "errors.invalidStatus", {
-      fields: { status: "errors.invalidStatus" },
-    });
-  }
+export async function editOrder(orderId: string, fields: OrderEditFields, admin: SessionUser): Promise<{ order: Order; previousStatus: OrderStatus }> {
+  const db = await getDb();
+  const current = new Date().toISOString();
 
-  const merged = new Map<string, number>();
-  for (const item of fields.items) {
-    const next = (merged.get(item.productId) ?? 0) + item.quantity;
-    if (next > 10) {
-      throw new ApiError(400, "errors.invalidRequest", {
-        fields: { items: "validation.quantity" },
-      });
+  return runInTransaction(async (tx: Awaited<ReturnType<typeof getDb>>) => {
+    const existing = await getOrderById(orderId);
+    if (!existing) throw new ApiError(404, "ORDER_NOT_FOUND");
+
+    const previousStatus = existing.status;
+
+    // If status is being changed, use updateOrderStatus logic
+    if (fields.status && fields.status !== existing.status) {
+      const result = await updateOrderStatus(orderId, fields.status as OrderStatus, admin);
+      return { order: result.order, previousStatus };
     }
-    merged.set(item.productId, next);
-  }
-  if (merged.size === 0) {
-    throw new ApiError(400, "errors.invalidRequest", {
-      fields: { items: "validation.itemsEmpty" },
-    });
-  }
 
-  const previousByProduct = new Map(existing.items?.map((item) => [item.productId, item]) ?? []);
-  const resolved = await Promise.all(Array.from(merged.entries()).map(async ([productId, quantity]) => {
-    const product = await getProduct(productId);
-    if (!product) {
-      throw new ApiError(409, "errors.productUnavailable", {
-        fields: { items: "errors.productUnavailable" },
-      });
-    }
-    const snapshot = previousByProduct.get(productId);
-    return {
-      product,
-      quantity,
-      unitPriceCents: snapshot?.unitPriceCents ?? product.priceCents,
-    };
-  }));
+    // Calculate new totals if items are being updated
+    let itemsToUpdate = existing.items || [];
+    let subtotalCents = existing.subtotalCents;
 
-  const subtotalCents = resolved.reduce(
-    (sum, line) => sum + line.unitPriceCents * line.quantity,
-    0,
-  );
-  const discountCents = discountFor(
-    subtotalCents,
-    fields.discountType as DiscountType,
-    fields.discountValue,
-  );
+    if (fields.items) {
+      // Validate new items
+      const newItems: Array<{
+        productId: string;
+        quantity: number;
+        unitPriceCents: number;
+        originalUnitPriceCents: number | null;
+        finalUnitPriceCents: number | null;
+      }> = [];
 
-  // Admin discount
-  let adminDiscountCents = 0;
-  let adminDiscountType: "fixed" | "percent" | null = null;
-  let adminDiscountValue: number | null = null;
-  if (fields.adminDiscountType && fields.adminDiscountValue !== null && fields.adminDiscountValue !== undefined) {
-    if (fields.adminDiscountType === "percent") {
-      adminDiscountCents = Math.round((subtotalCents * fields.adminDiscountValue) / 100);
-    } else {
-      adminDiscountCents = Math.round(fields.adminDiscountValue * 100);
-    }
-    if (adminDiscountCents > subtotalCents) {
-      adminDiscountCents = subtotalCents;
-    }
-  }
+      let newSubtotal = 0;
+      for (const item of fields.items) {
+        const product = await getProduct(item.productId);
+        if (!product) throw new ApiError(400, "PRODUCT_NOT_FOUND", { fields: { productId: `Product ${item.productId} not found` } });
 
-  const settings = await getSettings();
+        let unitPriceCents = product.priceCents;
+        let originalUnitPriceCents: number | null = product.priceCents;
+        let finalUnitPriceCents: number | null = product.priceCents;
 
-  let shippingFee = 0;
-  let shippingZoneId: string | null = null;
-  let shippingZoneNameEn: string | null = null;
-  let shippingZoneNameAr: string | null = null;
-
-  if (fields.fulfillmentMethod === "pickup") {
-    if (!settings.pickupEnabled) {
-      throw new ApiError(409, "errors.pickupUnavailable", {
-        fields: { fulfillmentMethod: "errors.pickupUnavailable" },
-      });
-    }
-  } else if (fields.shippingZoneId) {
-    const zone = await getShippingZone(fields.shippingZoneId);
-    if (!zone || !zone.active) {
-      throw new ApiError(409, "errors.zoneUnavailable", {
-        fields: { shippingZoneId: "errors.zoneUnavailable" },
-      });
-    }
-    shippingZoneId = zone.id;
-    shippingZoneNameEn = zone.nameEn;
-    shippingZoneNameAr = zone.nameAr;
-    shippingFee = Math.max(0, zone.feeCents);
-  } else {
-    shippingFee = Math.max(0, settings.shippingFeeCents);
-  }
-
-  const nextStatus = fields.status as OrderStatus;
-  const nextPaymentStatus = fields.paymentStatus as PaymentStatus;
-  const pickupLocation =
-    existing.language === "ar" ? settings.pickupLocationAr : settings.pickupLocationEn;
-  const address =
-    fields.fulfillmentMethod === "pickup"
-      ? fields.address.trim() || pickupLocation
-      : fields.address;
-  const totalCents = Math.max(0, subtotalCents + shippingFee - discountCents - adminDiscountCents);
-  const now = new Date().toISOString();
-  const previousQuantities = new Map(
-    existing.items?.map((item) => [item.productId, item.quantity]) ?? [],
-  );
-  const productIds = new Set<string>([
-    ...previousQuantities.keys(),
-    ...merged.keys(),
-  ]);
-
-  await runInTransaction(async () => {
-    const db = await getDb();
-    const stmt = (sql: string) => prepareStatement(db, sql);
-
-    for (const productId of productIds) {
-      const before = previousQuantities.get(productId) ?? 0;
-      const after = merged.get(productId) ?? 0;
-      const delta = after - before;
-      if (delta > 0) {
-        const update = await stmt(
-          "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND stock >= ?"
-        ).bind(delta, now, productId, delta).run();
-        if (update.changes !== 1) {
-          throw new ApiError(409, "errors.stock", {
-            fields: { items: "validation.stock" },
-          });
+        if (product.discountType !== "none" && product.discountValue > 0) {
+          const now_ = new Date();
+          const startsAt = product.discountStartsAt ? new Date(product.discountStartsAt) : null;
+          const endsAt = product.discountEndsAt ? new Date(product.discountEndsAt) : null;
+          if ((!startsAt || startsAt <= now_) && (!endsAt || endsAt >= now_)) {
+            if (product.discountType === "percent") {
+              finalUnitPriceCents = Math.round(product.priceCents * (1 - product.discountValue / 100));
+            } else {
+              finalUnitPriceCents = Math.max(0, product.priceCents - product.discountValue * 100);
+            }
+            unitPriceCents = finalUnitPriceCents;
+          }
         }
-      } else if (delta < 0) {
-        await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(-delta, now, productId).run();
-      }
-    }
 
-    if (nextStatus === "cancelled") {
-      for (const [productId, quantity] of merged.entries()) {
-        await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(quantity, now, productId).run();
-      }
-    }
+        const lineTotal = unitPriceCents * item.quantity;
+        newSubtotal += lineTotal;
 
-    await stmt("DELETE FROM order_items WHERE order_id = ?").bind(orderId).run();
-    const insertItem = stmt(`
-      INSERT INTO order_items (
-        id, order_id, product_id, title_en, title_ar, image_url,
-        unit_price_cents, quantity, line_total_cents
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const line of resolved) {
-      await insertItem.bind(
-        crypto.randomUUID(),
+        newItems.push({
+          productId: product.id,
+          quantity: item.quantity,
+          unitPriceCents,
+          originalUnitPriceCents,
+          finalUnitPriceCents,
+        });
+      }
+
+      // Calculate stock delta
+      const existingQtys = new Map(existing.items?.map(i => [i.productId, i.quantity]) || []);
+      for (const item of newItems) {
+        const oldQty = existingQtys.get(item.productId) || 0;
+        const delta = item.quantity - oldQty;
+        if (delta > 0) {
+          const product = await getProduct(item.productId);
+          if (product && product.stock < delta) {
+            throw new ApiError(400, "INSUFFICIENT_STOCK", { fields: { productId: `Only ${product?.stock} left for ${product?.titleEn}` } });
+          }
+        }
+      }
+
+      // Apply stock changes
+      for (const item of newItems) {
+        const oldQty = existingQtys.get(item.productId) || 0;
+        const delta = item.quantity - oldQty;
+        if (delta !== 0) {
+          await execute(tx, "UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?", [delta, current, item.productId]);
+        }
+      }
+
+      // Delete old items and insert new ones
+      await execute(tx, "DELETE FROM order_items WHERE order_id = ?", [orderId]);
+      for (const item of newItems) {
+        const itemId = crypto.randomUUID();
+        const lineTotal = item.unitPriceCents * item.quantity;
+        const product = await getProduct(item.productId);
+        await execute(tx, `
+          INSERT INTO order_items (
+            id, order_id, product_id, title_en, title_ar, image_url,
+            unit_price_cents, original_unit_price_cents, final_unit_price_cents,
+            quantity, line_total_cents
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          itemId, orderId, item.productId,
+          product?.titleEn ?? "",
+          product?.titleAr ?? "",
+          product?.imageUrl ?? "",
+          item.unitPriceCents, item.originalUnitPriceCents, item.finalUnitPriceCents,
+          item.quantity, lineTotal,
+        ]);
+      }
+
+      const productPromises = newItems.map(i => getProduct(i.productId));
+      const products = await Promise.all(productPromises);
+      itemsToUpdate = newItems.map((i, index) => ({
+        ...i,
+        id: crypto.randomUUID(),
         orderId,
-        line.product.id,
-        line.product.titleEn,
-        line.product.titleAr,
-        line.product.imageUrl,
-        line.unitPriceCents,
-        line.quantity,
-        line.unitPriceCents * line.quantity,
-      );
+        titleEn: products[index]?.titleEn ?? "",
+        titleAr: products[index]?.titleAr ?? "",
+        imageUrl: products[index]?.imageUrl ?? "",
+        lineTotalCents: i.unitPriceCents * i.quantity,
+      })) as OrderItem[];
+
+      subtotalCents = newSubtotal;
     }
 
-    const verifiedBy =
-      nextPaymentStatus === "verified" ? existing.verifiedBy ?? admin.id : null;
-    const verifiedAt =
-      nextPaymentStatus === "verified" ? existing.verifiedAt ?? now : null;
+    // Recalculate discounts
+    const discountCents = calculateDiscount(subtotalCents, existing.discountType, existing.discountValue);
+    const promoDiscount = discountFor(existing, "promo");
+    const adminDiscount = discountFor(existing, "admin");
 
-    await stmt(`
+    // Shipping fee (unchanged unless fulfillment method changes)
+    let shippingFeeCents = existing.shippingFeeCents;
+    if (fields.fulfillmentMethod && fields.fulfillmentMethod !== existing.fulfillmentMethod) {
+      if (fields.fulfillmentMethod === "pickup") {
+        shippingFeeCents = 0;
+      } else if (fields.shippingZoneId) {
+        const zone = await getShippingZone(fields.shippingZoneId);
+        shippingFeeCents = zone?.feeCents ?? 0;
+      }
+    }
+
+    const totalCents = subtotalCents - discountCents - promoDiscount - adminDiscount + shippingFeeCents;
+
+    // Update order
+    await execute(tx, `
       UPDATE orders SET
         customer_name = ?, phone = ?, address = ?, notes = ?,
-        payment_method = ?, payment_status = ?, status = ?,
-        fulfillment_method = ?, shipping_zone_id = ?, shipping_zone_name_en = ?,
-        shipping_zone_name_ar = ?, shipping_fee_cents = ?,
+        fulfillment_method = ?, shipping_zone_id = ?, shipping_zone_name_en = ?, shipping_zone_name_ar = ?, shipping_fee_cents = ?,
         discount_type = ?, discount_value = ?, discount_cents = ?, discount_reason = ?,
-        admin_discount_type = ?, admin_discount_value = ?, admin_discount_cents = ?,
-        subtotal_cents = ?, total_cents = ?, admin_note = ?, stock_restored = ?,
-        verified_by = ?, verified_at = ?, updated_at = ?
+        subtotal_cents = ?, total_cents = ?, admin_note = ?, updated_at = ?
       WHERE id = ?
-    `).bind(
-      fields.customerName,
-      fields.phone,
-      address,
-      fields.notes,
-      fields.paymentMethod,
-      nextPaymentStatus,
-      nextStatus,
-      fields.fulfillmentMethod,
-      shippingZoneId,
-      shippingZoneNameEn,
-      shippingZoneNameAr,
-      shippingFee,
-      fields.discountType,
-      Math.round(fields.discountValue),
+    `, [
+      fields.customerName ?? existing.customerName,
+      fields.phone ?? existing.phone,
+      fields.address ?? existing.address,
+      fields.notes ?? existing.notes,
+      fields.fulfillmentMethod ?? existing.fulfillmentMethod,
+      fields.shippingZoneId ?? existing.shippingZoneId,
+      existing.shippingZoneNameEn,
+      existing.shippingZoneNameAr,
+      shippingFeeCents,
+      fields.discountType ?? existing.discountType,
+      fields.discountValue ?? existing.discountValue,
       discountCents,
-      fields.discountReason,
-      fields.adminDiscountType ?? null,
-      fields.adminDiscountValue ?? null,
-      adminDiscountCents,
+      fields.discountReason ?? existing.discountReason,
       subtotalCents,
       totalCents,
-      fields.adminNote,
-      nextStatus === "cancelled" ? 1 : 0,
-      verifiedBy,
-      verifiedAt,
-      now,
+      fields.adminNote ?? existing.adminNote,
+      current,
       orderId,
-    ).run();
+    ]);
+
+    await logActivityWithContext("order_edited", `Order ${existing.orderNumber} edited by admin`, admin, null);
+
+    const updated = await getOrderById(orderId);
+    if (!updated) throw new Error("Failed to retrieve updated order");
+    return { order: updated, previousStatus };
   });
-
-  await logActivity(
-    "order_edited",
-    `Order ${existing.orderNumber} edited — total ${totalCents / 100} EGP`,
-    admin.email,
-    null,
-  );
-
-  const order = await getOrderById(orderId);
-  if (!order) throw new ApiError(500, "errors.generic");
-  return { order, previousStatus: existing.status, changed: true };
 }
 
-export function orderStatusTone(status: OrderStatus): string {
+export function orderStatusTone(status: OrderStatus): "default" | "info" | "success" | "warning" | "destructive" {
   switch (status) {
-    case "confirmed":
-      return "olive";
-    case "shipped":
-      return "amber";
-    case "delivered":
-      return "green";
-    case "cancelled":
-      return "red";
-    case "pending_payment_verification":
     case "pending_confirmation":
+    case "pending_payment_verification":
+      return "info";
+    case "confirmed":
+      return "default";
+    case "shipped":
+      return "success";
+    case "delivered":
+      return "success";
+    case "cancelled":
+      return "destructive";
     default:
-      return "sand";
+      return "default";
   }
 }
 
 export async function deleteOrder(orderId: string, admin: SessionUser): Promise<void> {
-  const existing = await getOrderById(orderId);
-  if (!existing) throw new ApiError(404, "errors.notFound");
+  const db = await getDb();
+  const current = new Date().toISOString();
 
-  const now = new Date().toISOString();
+  return runInTransaction(async (tx: Awaited<ReturnType<typeof getDb>>) => {
+    const order = await getOrderById(orderId);
+    if (!order) throw new ApiError(404, "ORDER_NOT_FOUND");
 
-  await runInTransaction(async () => {
-    const db = await getDb();
-    const stmt = (sql: string) => prepareStatement(db, sql);
-
-    // Restore stock if order is not cancelled
-    if (existing.status !== "cancelled") {
-      const items = await stmt("SELECT product_id, quantity FROM order_items WHERE order_id = ?").bind(orderId).all() as { product_id: string; quantity: number }[];
-      for (const item of items) {
-        await stmt("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?").bind(item.quantity, now, item.product_id).run();
+    // Restore stock if not already restored
+    if (!order.stockRestored && order.items) {
+      for (const item of order.items) {
+        await execute(tx, "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?", [item.quantity, current, item.productId]);
       }
     }
 
-    // Delete order items
-    await stmt("DELETE FROM order_items WHERE order_id = ?").bind(orderId).run();
+    await execute(tx, "DELETE FROM orders WHERE id = ?", [orderId]);
 
-    // Delete order
-    await stmt("DELETE FROM orders WHERE id = ?").bind(orderId).run();
+    await logActivityWithContext("order_deleted", `Order ${order.orderNumber} deleted by admin`, admin, null);
   });
-
-  await logActivity("order_deleted", `Order ${existing.orderNumber} deleted`, admin.email, null);
 }
-
-// Types are exported from ./types

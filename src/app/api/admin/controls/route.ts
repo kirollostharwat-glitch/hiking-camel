@@ -52,35 +52,35 @@ export async function PATCH(request: Request) {
     if (data.maintenance_mode !== undefined) {
       const prev = currentMap.get("maintenance_mode")?.value === "1";
       if (prev !== data.maintenance_mode) {
-        setStoreControl("maintenance_mode", data.maintenance_mode ? "1" : "0", admin.email);
+        await setStoreControl("maintenance_mode", data.maintenance_mode ? "1" : "0", admin.email);
         changes.push(`Maintenance mode: ${prev ? "on" : "off"} → ${data.maintenance_mode ? "on" : "off"}`);
       }
     }
     if (data.maintenance_message_en !== undefined) {
       const prev = currentMap.get("maintenance_message_en")?.value ?? "";
       if (prev !== data.maintenance_message_en) {
-        setStoreControl("maintenance_message_en", data.maintenance_message_en, admin.email);
+        await setStoreControl("maintenance_message_en", data.maintenance_message_en, admin.email);
         changes.push("Maintenance message (EN) updated");
       }
     }
     if (data.maintenance_message_ar !== undefined) {
       const prev = currentMap.get("maintenance_message_ar")?.value ?? "";
       if (prev !== data.maintenance_message_ar) {
-        setStoreControl("maintenance_message_ar", data.maintenance_message_ar, admin.email);
+        await setStoreControl("maintenance_message_ar", data.maintenance_message_ar, admin.email);
         changes.push("Maintenance message (AR) updated");
       }
     }
     if (data.instapay_enabled !== undefined) {
       const prev = currentMap.get("instapay_enabled")?.value === "1";
       if (prev !== data.instapay_enabled) {
-        setStoreControl("instapay_enabled", data.instapay_enabled ? "1" : "0", admin.email);
+        await setStoreControl("instapay_enabled", data.instapay_enabled ? "1" : "0", admin.email);
         changes.push(`InstaPay: ${prev ? "enabled" : "disabled"} → ${data.instapay_enabled ? "enabled" : "disabled"}`);
       }
     }
     if (data.cod_enabled !== undefined) {
       const prev = currentMap.get("cod_enabled")?.value === "1";
       if (prev !== data.cod_enabled) {
-        setStoreControl("cod_enabled", data.cod_enabled ? "1" : "0", admin.email);
+        await setStoreControl("cod_enabled", data.cod_enabled ? "1" : "0", admin.email);
         changes.push(`Cash on Delivery: ${prev ? "enabled" : "disabled"} → ${data.cod_enabled ? "enabled" : "disabled"}`);
       }
     }
@@ -94,7 +94,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const updated = getAllStoreControls();
+    const updated = await getAllStoreControls();
     return NextResponse.json({ ok: true, controls: updated }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);

@@ -86,7 +86,7 @@ export async function DELETE(
     if (!target) throw new ApiError(404, "errors.notFound");
     if (target.role === "owner") throw new ApiError(403, "errors.forbidden");
 
-    await deleteAdminUser(id);
+    await deleteAdminUser(id, admin.id);
 
     logActivityWithContext(
       "team_member_deleted",

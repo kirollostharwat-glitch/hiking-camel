@@ -33,7 +33,7 @@ export async function DELETE(
     const existing = await getOrderById(id);
     if (!existing) throw new ApiError(404, "errors.notFound");
 
-    deleteOrder(id, admin);
+    await deleteOrder(id, admin);
     return NextResponse.json(
       { ok: true },
       { headers: { "Cache-Control": "no-store" } },
@@ -109,7 +109,7 @@ export async function PATCH(
     }
 
     if (data.action === "edit") {
-      const { order, previousStatus } = await editOrder(id, admin, data);
+      const { order, previousStatus } = await editOrder(id, data, admin);
       after(async () => {
         const settings = await getSettings();
         await Promise.allSettled([
@@ -124,7 +124,7 @@ export async function PATCH(
     }
 
     const status = data.status as OrderStatus;
-    const { order, changed } = await updateOrderStatus(id, admin, status);
+    const { order, changed } = await updateOrderStatus(id, status, admin);
     if (changed) {
       after(async () => {
         const settings = await getSettings();

@@ -46,6 +46,7 @@ export async function POST(request: Request) {
 
     const passwordHash = await hashPassword(data.password);
     const newUser = await createAdminUser({
+      id: crypto.randomUUID(),
       email: data.email,
       name: data.name,
       passwordHash,
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
       createdBy: admin.id,
     });
 
-    logActivityWithContext(
+    await logActivityWithContext(
       "team_member_created",
       `Created ${data.role} account: ${data.email}`,
       admin.email,

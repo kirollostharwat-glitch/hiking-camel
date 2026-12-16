@@ -92,6 +92,7 @@ export async function GET(request: Request) {
     let created = false;
     if (!user) {
       const baseUser = await createUser({
+        id: crypto.randomUUID(),
         email,
         name,
         phone: null,
@@ -103,7 +104,7 @@ export async function GET(request: Request) {
       user = await getUserByEmail(baseUser.email);
       created = true;
       if (!user) return fail("google_failed");
-      logActivity(
+      await logActivity(
         "user_signup",
         `New Google client account: ${user.email}`,
         user.email,
@@ -125,8 +126,8 @@ export async function GET(request: Request) {
         const publicUser = toPublicUser(finalUser);
         const settings = await getSettings();
         await Promise.allSettled([
-          sendWelcomeEmail(publicUser, publicUser.language, settings),
-          syncUserToSheet(publicUser),
+          sendWelcomeEmail({ email: publicUser.email, name: publicUser.name }, publicUser.language, settings),
+          syncUserToSheet(finalUser),
         ]);
       });
     }

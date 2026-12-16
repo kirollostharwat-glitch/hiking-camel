@@ -20,7 +20,7 @@ export async function GET() {
   try {
     const user = await requireApiUser();
     return NextResponse.json(
-      { ok: true, preOrders: listPreOrdersByUser(user.id) },
+      { ok: true, preOrders: await listPreOrdersByUser(user.id) },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -49,6 +49,7 @@ export async function POST(request: Request) {
     }
 
     const preOrder = await createPreOrder({
+      id: crypto.randomUUID(),
       userId: user.id,
       productId: product?.id ?? null,
       kind: data.kind,
@@ -65,7 +66,7 @@ export async function POST(request: Request) {
       language: data.language,
     });
 
-    logActivity(
+    await logActivity(
       "preorder_submitted",
       `${data.kind === "product" ? "Pre-order" : "Custom gear request"} from ${data.email}`,
       user.email,

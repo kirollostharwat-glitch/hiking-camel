@@ -19,7 +19,7 @@ export async function GET() {
   try {
     await requireApiAdmin();
     return NextResponse.json(
-      { zones: listShippingZones() },
+      { zones: await listShippingZones() },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -37,15 +37,15 @@ export async function POST(request: Request) {
     const body = await parseJson<unknown>(request);
     const data = validate(shippingZoneSchema, body);
     const zone = await createShippingZone({
+      id: crypto.randomUUID(),
       nameEn: data.nameEn,
       nameAr: data.nameAr,
-      code: data.nameEn.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
       feeCents: Math.round(data.fee * 100),
       active: data.active,
       sortOrder: data.sortOrder,
     });
 
-    logActivity(
+    await logActivity(
       "shipping_zone_created",
       `Shipping zone created: ${zone.nameEn} — ${zone.feeCents / 100} EGP`,
       admin.email,

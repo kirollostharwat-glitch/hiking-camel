@@ -34,14 +34,14 @@ export async function POST(request: Request) {
     const body = await parseJson<unknown>(request);
     const data = validate(categorySchema, body);
 
-    const category = createCategory({
+    const category = await createCategory({
+      id: crypto.randomUUID(),
       slug: data.slug,
       nameEn: data.nameEn,
       nameAr: data.nameAr,
       descriptionEn: data.descriptionEn,
       descriptionAr: data.descriptionAr,
       sortOrder: data.sortOrder,
-      active: data.active,
     });
 
     return NextResponse.json({ ok: true, category }, { status: 201, headers: { "Cache-Control": "no-store" } });

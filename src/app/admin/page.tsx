@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { requirePageAdmin } from "@/lib/auth";
 import {
-  getActivity,
+  getActivityLogs,
   getDashboardStats,
   getSettings,
   listOrders,
@@ -18,13 +18,13 @@ export const dynamic = "force-dynamic";
 export default async function AdminOverviewPage() {
   const user = await requirePageAdmin();
   const settings = await getSettings();
-  const stats = await getDashboardStats(settings.lowStockThreshold);
+  const stats = await getDashboardStats();
   const recentOrders = (await listOrders({})).slice(0, 6);
   const products = await listProducts({ activeOnly: true });
   const lowStock = products
     .filter((product) => product.stock <= settings.lowStockThreshold)
     .sort((a, b) => a.stock - b.stock);
-  const activity = await getActivity(6);
+  const { logs: activity } = await getActivityLogs({ limit: 6 });
   const links = sheetLinks();
 
   return (

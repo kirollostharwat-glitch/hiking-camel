@@ -28,12 +28,14 @@ export async function POST(request: Request) {
     const settings = await getSettings();
 
     const message = await createContactMessage({
+      id: crypto.randomUUID(),
       name: data.name,
       email: data.email,
       message: data.message,
+      language: data.language,
     });
 
-    logActivity(
+    await logActivity(
       "contact_message",
       `Support message from ${data.email}`,
       user?.email ?? "anonymous",
@@ -48,7 +50,7 @@ export async function POST(request: Request) {
         language: data.language,
         settings,
       });
-      if (sent) markContactEmailSent(message.id);
+      if (sent) await markContactEmailSent(message.id);
     });
 
     return NextResponse.json(

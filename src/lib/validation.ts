@@ -145,6 +145,11 @@ export const orderFieldsSchema = z
       .min(1, { message: errorMessages.itemsEmpty })
       .max(30, { message: errorMessages.itemsEmpty }),
     language: languageSchema,
+    email: z.string().email().optional(),
+    promoCode: optionalString(50).transform((value) => (value.length ? value.toUpperCase() : null)),
+    discountType: z.enum(["none", "fixed", "percent"]).default("none"),
+    discountValue: z.number().default(0),
+    discountReason: optionalString(200).transform((value) => (value.length ? value : null)),
   })
   .superRefine((value, ctx) => {
     if (value.fulfillmentMethod === "delivery" && value.address.trim().length < 10) {

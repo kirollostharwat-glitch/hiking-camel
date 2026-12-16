@@ -70,7 +70,7 @@ export async function PATCH(
     const product = await updateProduct(id, normaliseProduct(data));
     if (!product) throw new ApiError(404, "errors.notFound");
 
-    logActivity(
+    await logActivity(
       "product_updated",
       `Product updated: ${product.titleEn}`,
       admin.email,
@@ -101,7 +101,7 @@ export async function DELETE(
     if (!product) throw new ApiError(404, "errors.notFound");
 
     await deleteProduct(id);
-    logActivity(
+    await logActivity(
       "product_deleted",
       `Product deleted: ${product.titleEn}`,
       admin.email,

@@ -206,3 +206,79 @@ console.log(`${LOG} Patched ${runtimesPatched} compiled runtime file(s).`);
 console.log(
   `${LOG} Done (${manifestJson.length} manifests, ${clientReferenceManifests.length} client-reference manifests).`,
 );
+
+/* 5) Patch the worker.js entry point for cookie support and scheduled handler. */
+function patchWorkerJs() {
+  const workerPath = path.join(root, ".open-next", "worker.js");
+  if (!existsSync(workerPath)) {
+    console.warn(`${LOG} worker.js not found at ${workerPath}`);
+    return false;
+  }
+
+  const code = readFileSync(workerPath, "utf8");
+  if (code.includes("addCookieSupport")) {
+    console.log(`${LOG} worker.js already patched.`);
+    return true;
+  }
+
+  // Inject the addCookieSupport function and scheduled handler
+  const cookieSupportCode = `
+/**
+ * Add cookie parsing support to Request object for Cloudflare Workers edge runtime.
+ * The standard Request.cookies doesn't exist in Workers, and Next.js middleware
+ * relies on request.cookies.has() which fails without this polyfill.
+ */
+function addCookieSupport(request) {
+    const cookieHeader = request.headers.get("cookie") || "";
+    const cookieMap = new Map();
+    for (const part of cookieHeader.split(";")) {
+        const [key, ...valParts] = part.split("=");
+        if (key) {
+            cookieMap.set(key.trim(), valParts.join("=").trim());
+        }
+    }
+    // Add a cookies property that mimics NextRequest.cookies
+    Object.defineProperty(request, "cookies", {
+        value: {
+            has: (name) => cookieMap.has(name),
+            get: (name) => cookieMap.get(name),
+            getAll: () => Array.from(cookieMap.entries()).map(([k, v]) => ({ name: k, value: v })),
+            set: () => { /* no-op in Workers */ },
+            delete: () => { /* no-op in Workers */ },
+        },
+        writable: false,
+        configurable: true,
+    });
+    return request;
+}
+`;
+
+  // Find the export default { fetch, scheduled } block and inject cookie support
+  let patched = code;
+
+  // Add the addCookieSupport function after the imports
+  patched = patched.replace(
+    /(import \{ handler as middlewareHandler \} from ".\/middleware\/handler\.mjs";)/,
+    `$1\n${cookieSupportCode}`
+  );
+
+  // Add cookie support call in fetch handler
+  patched = patched.replace(
+    /async fetch\(request, env, ctx\) \{/,
+    `async fetch(request, env, ctx) {\n        // Add cookie support for middleware\n        request = addCookieSupport(request);`
+  );
+
+  // Add scheduled handler if not present
+  if (!patched.includes("async scheduled")) {
+    patched = patched.replace(
+      /return serverHandler\(reqOrResp, env, ctx\);\s*\}\);\s*\},/,
+      `return serverHandler(reqOrResp, env, ctx);\n        });\n    },\n    async scheduled(event, env, ctx) {\n        // Handle cron triggers (e.g., daily backup at 02:00 UTC)\n        const cronUrl = new URL("/api/cron/backup?secret=" + env.CRON_SECRET, "https://" + env.APP_URL);\n        try {\n            await fetch(cronUrl, { method: "GET" });\n        } catch (err) {\n            console.error("Cron trigger failed:", err);\n        }\n    },`
+    );
+  }
+
+  writeFileSync(workerPath, patched);
+  console.log(`${LOG} Patched worker.js with cookie support and scheduled handler.`);
+  return true;
+}
+
+patchWorkerJs();

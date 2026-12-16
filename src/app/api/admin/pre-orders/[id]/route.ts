@@ -21,7 +21,7 @@ export async function GET() {
   try {
     await requireApiAdmin();
     return NextResponse.json(
-      { ok: true, preOrders: listPreOrders({}) },
+      { ok: true, preOrders: await listPreOrders({}) },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -49,7 +49,7 @@ export async function PATCH(
     const updated = await updatePreOrderStatus(id, data.status as PreOrderStatus, data.note ?? undefined);
     if (!updated) throw new (await import("@/lib/security")).ApiError(500, "errors.generic");
 
-    logActivity(
+    await logActivity(
       "preorder_status_changed",
       `Pre-order ${id.slice(0, 8)} status: ${existing.status} → ${data.status}`,
       admin.email,

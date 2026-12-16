@@ -26,7 +26,7 @@ export async function PATCH(
     const { id } = await context.params;
     enforceRateLimit("admin-shipping-zone", request, RATE_LIMITS.adminMutation, admin.id);
 
-    if (!getShippingZone(id)) throw new ApiError(404, "errors.notFound");
+    if (!await getShippingZone(id)) throw new ApiError(404, "errors.notFound");
 
     const body = await parseJson<unknown>(request);
     const data = validate(shippingZoneSchema, body);
@@ -39,7 +39,7 @@ export async function PATCH(
     });
     if (!zone) throw new ApiError(404, "errors.notFound");
 
-    logActivity(
+    await logActivity(
       "shipping_zone_updated",
       `Shipping zone updated: ${zone.nameEn} — ${zone.feeCents / 100} EGP`,
       admin.email,
@@ -68,9 +68,9 @@ export async function DELETE(
 
     const zone = await getShippingZone(id);
     if (!zone) throw new ApiError(404, "errors.notFound");
-    deleteShippingZone(id);
+    await deleteShippingZone(id);
 
-    logActivity(
+    await logActivity(
       "shipping_zone_deleted",
       `Shipping zone deleted: ${zone.nameEn}`,
       admin.email,

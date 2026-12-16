@@ -33,6 +33,7 @@ export async function POST(request: Request) {
     let user;
     try {
       user = await createUser({
+        id: crypto.randomUUID(),
         email: data.email,
         name: data.name,
         phone: data.phone,
@@ -48,13 +49,13 @@ export async function POST(request: Request) {
       throw error;
     }
 
-    logActivity(
+    await logActivity(
       "user_signup",
       `New client account: ${user.email}`,
       user.email,
       "api",
     );
-    if (data.language !== user.language) updateUserLanguage(user.id, data.language);
+    if (data.language !== user.language) await updateUserLanguage(user.id, data.language);
 
     const token = await createSessionToken({
       ...user,

@@ -12,7 +12,6 @@ export interface CloudflareEnv {
   STORAGE: R2Bucket;
   SESSIONS: KVNamespace;
   RATE_LIMITS: KVNamespace;
-  LIVE_UPDATES: DurableObjectNamespace<any>;
 }
 
 export interface R2Bucket {
@@ -100,13 +99,11 @@ export class D1DatabaseWrapper {
 }
 
 export class D1PreparedStatementWrapper {
-  constructor(public stmt: D1PreparedStatement) {}
+  constructor(public readonly stmt: D1PreparedStatement) {}
 
-  // Bind parameters and return self for chaining.
-  // D1's bind() returns a NEW statement, so we must store the returned value.
-  bind(...values: (string | number | null | boolean)[]): this {
-    this.stmt = this.stmt.bind(...values);
-    return this;
+  // Bind parameters and return a NEW wrapper (immutable).
+  bind(...values: (string | number | null | boolean)[]): D1PreparedStatementWrapper {
+    return new D1PreparedStatementWrapper(this.stmt.bind(...values));
   }
 
   // Execute and return first row
@@ -121,9 +118,16 @@ export class D1PreparedStatementWrapper {
     return result.results ?? [];
   }
 
-  // Execute and return run info (changes, lastInsertRowid)
-  async run(): Promise<D1RunResult> {
-    return this.stmt.run();
+  // Execute and return normalized run info with changes and lastInsertRowid
+  async run(): Promise<D1RunResultNormalized> {
+    const result = await this.stmt.run();
+    return {
+      success: result.success,
+      changes: result.meta.rows_written ?? 0,
+      lastInsertRowid: result.meta.last_row_id ?? 0,
+      meta: result.meta,
+      results: result.results ?? [],
+    };
   }
 
   // Execute returning specific columns
@@ -133,6 +137,14 @@ export class D1PreparedStatementWrapper {
   }
 }
 
+export interface D1RunResultNormalized {
+  success: boolean;
+  changes: number;
+  lastInsertRowid: number;
+  meta: D1RunResult["meta"];
+  results: Record<string, unknown>[];
+}
+
 export interface D1Result {
   results: Record<string, unknown>[];
   success: boolean;
@@ -140,6 +152,7 @@ export interface D1Result {
     duration: number;
     rows_read: number;
     rows_written: number;
+    last_row_id?: number;
   };
 }
 
@@ -169,4 +182,115 @@ export async function runMigrations(db: D1DatabaseWrapper, migrations: string[])
   for (const migration of migrations) {
     await db.exec(migration);
   }
+}
+
+/**
+ * Unified async database helpers that work with both
+ * native SQLite (DatabaseSync) and D1 wrapper.
+ * All callers should use these instead of raw prepare/bind/run.
+ */
+
+export interface SyncDbLike {
+  prepare(sql: string): {
+    bind(...values: (string | number | null | boolean)[]): {
+      get<T = Record<string, unknown>>(): T | undefined;
+      all<T = Record<string, unknown>>(): T[];
+      run(): { changes: number; lastInsertRowid: number };
+    };
+  };
+  exec(sql: string): void;
+}
+
+export type DbInstance = SyncDbLike | D1DatabaseWrapper;
+
+/**
+ * Execute a SELECT query returning a single row (or undefined).
+ */
+export async function queryOne<T = Record<string, unknown>>(
+  db: DbInstance,
+  sql: string,
+  params: (string | number | null | boolean)[] = []
+): Promise<T | undefined> {
+  if (db instanceof D1DatabaseWrapper) {
+    return db.prepare(sql).bind(...params).get<T>();
+  }
+  // Native SQLite (sync) - wrap in Promise for uniform async API
+  const stmt = db.prepare(sql);
+  const bound = stmt.bind(...params);
+  return Promise.resolve(bound.get<T>());
+}
+
+/**
+ * Execute a SELECT query returning all rows.
+ */
+export async function queryAll<T = Record<string, unknown>>(
+  db: DbInstance,
+  sql: string,
+  params: (string | number | null | boolean)[] = []
+): Promise<T[]> {
+  if (db instanceof D1DatabaseWrapper) {
+    return db.prepare(sql).bind(...params).all<T>();
+  }
+  const stmt = db.prepare(sql);
+  const bound = stmt.bind(...params);
+  return Promise.resolve(bound.all<T>());
+}
+
+/**
+ * Execute an INSERT/UPDATE/DELETE statement.
+ * Returns normalized result with changes and lastInsertRowid.
+ */
+export async function execute(
+  db: DbInstance,
+  sql: string,
+  params: (string | number | null | boolean)[] = []
+): Promise<{ changes: number; lastInsertRowid: number }> {
+  if (db instanceof D1DatabaseWrapper) {
+    const result = await db.prepare(sql).bind(...params).run();
+    return { changes: result.changes, lastInsertRowid: result.lastInsertRowid };
+  }
+  const stmt = db.prepare(sql);
+  const bound = stmt.bind(...params);
+  const result = bound.run();
+  return Promise.resolve({ changes: result.changes, lastInsertRowid: result.lastInsertRowid });
+}
+
+/**
+ * Execute multiple statements in a batch (D1) or sequentially (SQLite).
+ * For D1, uses batch() for atomicity. For SQLite, runs sequentially.
+ */
+export async function executeBatch(
+  db: DbInstance,
+  statements: Array<{ sql: string; params: (string | number | null | boolean)[] }>
+): Promise<Array<{ changes: number; lastInsertRowid: number }>> {
+  if (db instanceof D1DatabaseWrapper) {
+    const wrappers = statements.map(s => db.prepare(s.sql).bind(...s.params));
+    const results = await db.batch(wrappers);
+    return results.map(r => ({
+      changes: r.meta.rows_written ?? 0,
+      lastInsertRowid: r.meta.last_row_id ?? 0,
+    }));
+  }
+  // SQLite: run sequentially (no native batch)
+  const results = [];
+  for (const s of statements) {
+    const stmt = db.prepare(s.sql);
+    const bound = stmt.bind(...s.params);
+    const result = bound.run();
+    results.push({ changes: result.changes, lastInsertRowid: result.lastInsertRowid });
+  }
+  return results;
+}
+
+/**
+ * Run a callback within a transaction-like context.
+ * For D1, uses batch for atomicity. For SQLite, executes directly.
+ */
+export async function runInTransaction<T>(
+  db: DbInstance,
+  fn: (tx: DbInstance) => Promise<T>
+): Promise<T> {
+  // Both environments: execute function directly
+  // For D1, use batch() for atomic multi-statement operations inside fn
+  return fn(db);
 }

@@ -2,6 +2,30 @@ import { D1DatabaseWrapper, createD1Wrapper, CloudflareEnv } from "./db-cloudfla
 import type { DatabaseSync as NodeDatabaseSync } from "node:sqlite";
 import { BRAND } from "./constants";
 import type { Product, Order, OrderListItem, User, SessionUser, StoreSettings, StoreControl, DashboardStats, PromoCode, OrderItem, OrderStatus, PaymentStatus } from "./types";
+import crypto from "node:crypto";
+
+export const DEFAULT_SETTINGS: Record<string, string> = {
+  instapay_ipa: "armondayman@instapay",
+  instapay_phone: "01273648772",
+  support_email: "hikingcameleg@gmail.com",
+  instagram_url: "https://instagram.com/hikingcameleg",
+  shipping_fee_cents: "7500",
+  low_stock_threshold: "5",
+  pickup_enabled: "1",
+  pickup_location_en: "Hiking Camel pickup point — Maadi, Cairo",
+  pickup_location_ar: "نقطة استلام Hiking Camel — المعادي، القاهرة",
+  pickup_hours_en: "Daily, 11:00 AM – 8:00 PM",
+  pickup_hours_ar: "يومياً، ١١:٠٠ ص – ٨:٠٠ م",
+  whatsapp_number: "201273648772",
+  announcement_enabled: "0",
+  announcement_text_en: "",
+  announcement_text_ar: "",
+  announcement_link: "",
+  announcement_style: "bar",
+  announcement_bg_color: "#4A6B3A",
+  announcement_text_color: "#F5F0E1",
+  promo_code_enabled: "0",
+};
 
 /**
  * Database abstraction layer that works with both:
@@ -43,7 +67,7 @@ export const DatabaseSync: DatabaseSyncConstructor =
 export type DatabaseSync = NodeDatabaseSync;
 
 // Type for the database instance (either native SQLite or D1 wrapper)
-type DbInstance = DatabaseSync | D1DatabaseWrapper;
+export type DbInstance = DatabaseSync | D1DatabaseWrapper;
 
 const globalForDb = globalThis as unknown as {
   __hikingCamelDb?: DbInstance;
@@ -613,6 +637,78 @@ export function setCloudflareEnv(env: CloudflareEnv): void {
 }
 
 /**
+ * Unified query helpers that work with both native SQLite and D1.
+ */
+
+// Convert boolean to number for native SQLite compatibility
+function normalizeParams(params: (string | number | null | boolean)[]): (string | number | null | Uint8Array)[] {
+  return params.map(p => (typeof p === "boolean" ? (p ? 1 : 0) : p)) as (string | number | null | Uint8Array)[];
+}
+
+export async function queryOne<T = Record<string, unknown>>(
+  db: DbInstance,
+  sql: string,
+  params: (string | number | null | boolean)[] = []
+): Promise<T | undefined> {
+  if (db instanceof D1DatabaseWrapper) {
+    return db.prepare(sql).bind(...params).get<T>();
+  }
+  // Native SQLite (sync) - bind params directly in get()
+  const stmt = db.prepare(sql);
+  const result = stmt.get(...normalizeParams(params)) as T | undefined;
+  return Promise.resolve(result);
+}
+
+export async function queryAll<T = Record<string, unknown>>(
+  db: DbInstance,
+  sql: string,
+  params: (string | number | null | boolean)[] = []
+): Promise<T[]> {
+  if (db instanceof D1DatabaseWrapper) {
+    return db.prepare(sql).bind(...params).all<T>();
+  }
+  const stmt = db.prepare(sql);
+  const result = stmt.all(...normalizeParams(params)) as T[];
+  return Promise.resolve(result);
+}
+
+export async function execute(
+  db: DbInstance,
+  sql: string,
+  params: (string | number | null | boolean)[] = []
+): Promise<{ changes: number; lastInsertRowid: number }> {
+  if (db instanceof D1DatabaseWrapper) {
+    const result = await db.prepare(sql).bind(...params).run();
+    return { changes: result.changes, lastInsertRowid: result.lastInsertRowid };
+  }
+  const stmt = db.prepare(sql);
+  const result = stmt.run(...normalizeParams(params)) as { changes: number; lastInsertRowid: number };
+  return Promise.resolve({ changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) });
+}
+
+export async function executeBatch(
+  db: DbInstance,
+  statements: Array<{ sql: string; params: (string | number | null | boolean)[] }>
+): Promise<Array<{ changes: number; lastInsertRowid: number }>> {
+  if (db instanceof D1DatabaseWrapper) {
+    const wrappers = statements.map(s => db.prepare(s.sql).bind(...s.params));
+    const results = await db.batch(wrappers);
+    return results.map(r => ({
+      changes: r.meta.rows_written ?? 0,
+      lastInsertRowid: r.meta.last_row_id ?? 0,
+    }));
+  }
+  // SQLite: run sequentially (no native batch)
+  const results = [];
+  for (const s of statements) {
+    const stmt = db.prepare(s.sql);
+    const result = stmt.run(...normalizeParams(s.params)) as { changes: number; lastInsertRowid: number };
+    results.push({ changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) });
+  }
+  return results;
+}
+
+/**
  * Run a callback within a database transaction.
  * In Cloudflare D1, uses batch for atomicity.
  * In local SQLite, executes directly (no explicit transaction support in node:sqlite DatabaseSync).
@@ -630,7 +726,6 @@ export async function runInTransaction<T>(fn: (db: DbInstance) => Promise<T>): P
 export async function logActivity(action: string, detail: string, actorEmail: string | null, ipAddress: string | null): Promise<void> {
   const db = await getDb();
   const current = now();
-  const crypto = require("crypto");
   const id = crypto.randomUUID();
 
   if (db instanceof DatabaseSync) {

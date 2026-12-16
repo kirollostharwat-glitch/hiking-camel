@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getDb, queryOne } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -7,7 +7,7 @@ export async function GET() {
   try {
     const db = await getDb();
     // Simple query to verify DB connectivity
-    db.prepare("SELECT 1").get();
+    await queryOne(db, "SELECT 1");
 
     return NextResponse.json(
       {

@@ -78,12 +78,7 @@ export async function POST(request: Request) {
       receipt = { path: saved.relativePath, mime: saved.mime, size: saved.size };
     }
 
-    const order = await createOrder({
-      user,
-      fields,
-      receipt,
-      promoCode: form.get("promoCode") as string | null,
-    });
+    const order = await createOrder(fields, user, receipt);
 
     after(async () => {
       const settings = await getSettings();

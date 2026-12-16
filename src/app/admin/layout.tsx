@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await requirePageAdmin();
   const settings = await getSettings();
-  const stats = await getDashboardStats(settings.lowStockThreshold);
+  const stats = await getDashboardStats();
   const adminUser = await getAdminUserByEmail(user.email);
   const isOwner = adminUser?.role === "owner";
 

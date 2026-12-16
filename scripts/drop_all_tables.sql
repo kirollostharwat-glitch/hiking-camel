@@ -1,0 +1,21 @@
+-- Drop all tables in reverse dependency order
+DROP TABLE IF EXISTS order_items;
+DROP TABLE IF EXISTS orders;
+DROP TABLE IF EXISTS order_items;
+DROP TABLE IF EXISTS products;
+DROP TABLE IF EXISTS categories;
+DROP TABLE IF EXISTS shipping_zones;
+DROP TABLE IF EXISTS store_controls;
+DROP TABLE IF EXISTS settings;
+DROP TABLE IF EXISTS app_settings;
+DROP TABLE IF EXISTS app_meta;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS admin_users;
+DROP TABLE IF EXISTS pre_orders;
+DROP TABLE IF EXISTS contact_messages;
+DROP TABLE IF EXISTS promo_codes;
+DROP TABLE IF EXISTS expenses;
+DROP TABLE IF EXISTS password_reset_tokens;
+DROP TABLE IF EXISTS activity_log;
+DROP TABLE IF EXISTS backup_snapshots;
+DROP TABLE IF EXISTS rate_limits;

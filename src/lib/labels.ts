@@ -57,9 +57,10 @@ export const CATEGORY_LABELS: Record<CategorySlug, { en: string; ar: string }> =
 };
 
 export function labelFor<T extends { en: string; ar: string }>(
-  label: T,
+  label: T | undefined,
   language: Language,
 ): string {
+  if (!label) return "";
   return language === "ar" ? label.ar : label.en;
 }
 
@@ -83,6 +84,9 @@ export function preOrderStatusLabel(status: PreOrderStatus, language: Language):
   return labelFor(PRE_ORDER_STATUS_LABELS[status], language);
 }
 
-export function categoryLabel(category: CategorySlug, language: Language): string {
-  return labelFor(CATEGORY_LABELS[category], language);
+export function categoryLabel(category: CategorySlug | string, language: Language): string {
+  // Normalize legacy "tents" to canonical "shelter"
+  const normalizedCategory = category === "tents" ? "shelter" : category;
+  const label = CATEGORY_LABELS[normalizedCategory as CategorySlug];
+  return label ? labelFor(label, language) : normalizedCategory;
 }

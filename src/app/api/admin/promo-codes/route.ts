@@ -36,11 +36,12 @@ export async function POST(request: Request) {
     const data = validate(promoCodeSchema, body);
 
     const promoCode = await createPromoCode({
+      id: crypto.randomUUID(),
       code: data.code,
       discountType: data.discountType,
       discountValue: data.discountValue,
-      isActive: data.isActive,
-      expiresAt: data.expiresAt ?? null,
+      active: data.isActive,
+      endsAt: data.expiresAt ?? null,
       maxUses: data.maxUses ?? null,
     });
 

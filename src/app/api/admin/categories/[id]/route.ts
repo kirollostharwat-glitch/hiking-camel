@@ -32,7 +32,6 @@ export async function PATCH(
     const data = validate(categorySchema, body);
 
     const updated = await updateCategory(id, {
-      slug: data.slug,
       nameEn: data.nameEn,
       nameAr: data.nameAr,
       descriptionEn: data.descriptionEn,

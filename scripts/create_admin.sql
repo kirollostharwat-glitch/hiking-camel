@@ -1,0 +1,2 @@
+INSERT INTO users (id, email, password_hash, name, phone, role, language, provider, session_version, created_at, updated_at) VALUES ('admin-user-1', 'hikingcameleg@gmail.com', '$2b$12$kDahzTysSbzFu44REbFdJ.C3ieqvW/3RAlQ4KM3.L1YER1htGh.OG', 'Hiking Camel Admin', NULL, 'admin', 'en', 'credentials', 1, datetime('now'), datetime('now'));
+INSERT INTO app_meta (key, value) VALUES ('seed_v1', '1');

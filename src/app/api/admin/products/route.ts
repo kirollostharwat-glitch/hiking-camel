@@ -92,7 +92,7 @@ export async function POST(request: Request) {
     const data = validate(productSchema, body);
     const product = await createProduct(normaliseProduct(data));
 
-    logActivity(
+    await logActivity(
       "product_created",
       `Product created: ${product.titleEn}`,
       admin.email,
