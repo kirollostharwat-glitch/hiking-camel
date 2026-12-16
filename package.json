@@ -12,6 +12,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/patch-opennext.mjs",
     "admin:hash": "node scripts/hash-password.mjs",
     "smoke": "node scripts/smoke.mjs",
     "cf:dev": "wrangler pages dev .open-next/assets",
@@ -21,6 +22,7 @@
     "db:migrate:local": "wrangler d1 execute hiking-camel-db --local --file=scripts/0001_initial_schema.sql"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "hono": "^4.6.0",
     "jose": "^6.1.0",
     "lucide-react": "^0.468.0",

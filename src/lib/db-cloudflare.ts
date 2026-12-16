@@ -102,9 +102,10 @@ export class D1DatabaseWrapper {
 export class D1PreparedStatementWrapper {
   constructor(public stmt: D1PreparedStatement) {}
 
-  // Bind parameters and return self for chaining
+  // Bind parameters and return self for chaining.
+  // D1's bind() returns a NEW statement, so we must store the returned value.
   bind(...values: (string | number | null | boolean)[]): this {
-    this.stmt.bind(...values);
+    this.stmt = this.stmt.bind(...values);
     return this;
   }
 

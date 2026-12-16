@@ -1,5 +1,5 @@
 import { D1DatabaseWrapper, createD1Wrapper, CloudflareEnv } from "./db-cloudflare";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync as NodeDatabaseSync } from "node:sqlite";
 import { BRAND } from "./constants";
 import type { Product, Order, OrderListItem, User, SessionUser, StoreSettings, StoreControl, DashboardStats, PromoCode, OrderItem, OrderStatus, PaymentStatus } from "./types";
 
@@ -11,6 +11,37 @@ import type { Product, Order, OrderListItem, User, SessionUser, StoreSettings, S
  * The app gets a database instance via getDb() which detects the environment.
  */
 
+// node:sqlite only exists in Node.js (local dev). Resolving it through
+// `process.getBuiltinModule` keeps it out of the Cloudflare Workers bundle.
+type DatabaseSyncConstructor = typeof NodeDatabaseSync;
+
+class DatabaseSyncUnavailable {
+  constructor() {
+    throw new Error("node:sqlite is not available in this environment. Use D1 on Cloudflare.");
+  }
+}
+
+function loadNodeSqlite(): DatabaseSyncConstructor | null {
+  try {
+    const getBuiltinModule = (process as unknown as { getBuiltinModule?: (id: string) => unknown })
+      .getBuiltinModule;
+    if (typeof getBuiltinModule === "function") {
+      const mod = getBuiltinModule("node:sqlite") as
+        | { DatabaseSync?: DatabaseSyncConstructor }
+        | undefined;
+      if (mod?.DatabaseSync) return mod.DatabaseSync;
+    }
+  } catch {
+    // Not running under Node.js — Cloudflare Workers use D1 instead.
+  }
+  return null;
+}
+
+export const DatabaseSync: DatabaseSyncConstructor =
+  loadNodeSqlite() ?? (DatabaseSyncUnavailable as unknown as DatabaseSyncConstructor);
+
+export type DatabaseSync = NodeDatabaseSync;
+
 // Type for the database instance (either native SQLite or D1 wrapper)
 type DbInstance = DatabaseSync | D1DatabaseWrapper;
 
@@ -19,8 +50,25 @@ const globalForDb = globalThis as unknown as {
   __cloudflareEnv?: CloudflareEnv;
 };
 
+// OpenNext's worker entry exposes bindings on this global symbol (AsyncLocalStorage proxy).
+const CLOUDFLARE_CONTEXT_SYMBOL = Symbol.for("__cloudflare-context__");
+
+function resolveCloudflareEnv(): CloudflareEnv | undefined {
+  if (globalForDb.__cloudflareEnv) return globalForDb.__cloudflareEnv;
+
+  const context = (globalThis as unknown as { [key: symbol]: { env?: CloudflareEnv } | undefined })[
+    CLOUDFLARE_CONTEXT_SYMBOL
+  ];
+  const env = context?.env;
+  if (env?.DB) {
+    globalForDb.__cloudflareEnv = env;
+    return env;
+  }
+  return undefined;
+}
+
 // Environment detection
-export const isCloudflareEnv = () => typeof globalThis.caches !== "undefined" && "D1Database" in globalThis;
+export const isCloudflareEnv = () => !!resolveCloudflareEnv();
 
 function resolveDbPath(): string {
   const configured = process.env.DATABASE_PATH?.trim() || "./data/hiking-camel.db";
@@ -519,24 +567,11 @@ export async function getDb(): Promise<DbInstance> {
 
   let db: DbInstance;
 
-  // Check if we're in a Cloudflare environment with D1 bindings
-  const isCloudflare = isCloudflareEnv() && globalForDb.__cloudflareEnv;
+  // Cloudflare production: bindings come from the OpenNext worker context.
+  const cloudflareEnv = resolveCloudflareEnv();
 
-  if (isCloudflare) {
-    try {
-      // Cloudflare production: use D1
-      const { createD1Wrapper } = await import("./db-cloudflare");
-      db = createD1Wrapper(globalForDb.__cloudflareEnv!);
-    } catch {
-      // Fallback to local SQLite if D1 import fails (e.g., in local dev with Cloudflare types not available)
-      const path = require("path");
-      const fs = require("fs");
-      const dbPath = resolveDbPath();
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-      db = new DatabaseSync(dbPath);
-      db.exec("PRAGMA journal_mode = WAL;");
-      db.exec("PRAGMA busy_timeout = 5000;");
-    }
+  if (cloudflareEnv?.DB) {
+    db = createD1Wrapper(cloudflareEnv);
   } else {
     // Local development: use native SQLite
     const path = require("path");
@@ -549,13 +584,24 @@ export async function getDb(): Promise<DbInstance> {
     db.exec("PRAGMA busy_timeout = 5000;");
   }
 
-  // Initialize schema and seed data
-  await initSchema(db);
-  await migrateSchema(db);
-  await seedData(db);
-  await ensureAdmin(db);
+  if (!(db instanceof D1DatabaseWrapper)) {
+    // Local SQLite: create the schema when the database file is fresh.
+    // D1 schemas are applied with `wrangler d1 execute` before deployment.
+    await initSchema(db);
+    await migrateSchema(db);
+  }
 
-  globalForDb.__hikingCamelDb = db;
+  let ready = false;
+  try {
+    await seedData(db);
+    await ensureAdmin(db);
+    ready = true;
+  } catch (error) {
+    // Do not cache a half-initialised database: retry on the next request.
+    console.error("[hiking-camel] Database initialisation failed:", error);
+  }
+
+  if (ready) globalForDb.__hikingCamelDb = db;
   return db;
 }
 
@@ -623,6 +669,3 @@ export function getDbSync(): DatabaseSync {
 export function runDbSync<T>(fn: (db: DatabaseSync) => T): T {
   return fn(getDbSync());
 }
-
-// Export the DatabaseSync class for type checking
-export { DatabaseSync } from "node:sqlite";

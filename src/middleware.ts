@@ -10,9 +10,18 @@ const PROTECTED_PREFIXES = ["/checkout", "/orders", "/contact", "/admin"];
  * login page early. Cryptographic verification and role checks still happen
  * server-side in every layout, page and API route.
  */
+function hasSessionCookie(request: NextRequest): boolean {
+  // In Cloudflare Workers, request.cookies may not parse the Cookie header reliably.
+  // Fall back to manual parsing of the raw Cookie header.
+  const cookieHeader = request.headers.get("cookie");
+  if (!cookieHeader) return false;
+  // Fast check: cookie name followed by '='
+  return cookieHeader.includes(`${SESSION_COOKIE}=`);
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const signedIn = request.cookies.has(SESSION_COOKIE);
+  const signedIn = hasSessionCookie(request);
 
   const isProtected = PROTECTED_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),

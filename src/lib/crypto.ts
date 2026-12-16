@@ -126,9 +126,20 @@ export async function verifyPassword(password: string, hash: string | null): Pro
     }
   }
   
-  // Legacy bcrypt format (for backward compatibility during migration)
-  // In production, you would use a bcrypt library here
-  // For now, we return false for legacy hashes to force re-hash on next login
+  // Legacy bcrypt format ($2a$/$2b$/$2y$) — still used by existing databases.
+  if (/^\$2[aby]\$/.test(hash)) {
+    try {
+      const mod = (await import("bcryptjs")) as unknown as {
+        compare?: (plain: string, hashed: string) => Promise<boolean>;
+        default?: { compare?: (plain: string, hashed: string) => Promise<boolean> };
+      };
+      const compare = mod.compare ?? mod.default?.compare;
+      return compare ? await compare(password, hash) : false;
+    } catch {
+      return false;
+    }
+  }
+
   return false;
 }
 

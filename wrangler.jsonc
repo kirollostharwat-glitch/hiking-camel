@@ -32,20 +32,6 @@
       "id": "accf185eafef4e4a9cf654e66e8f57d1"
     }
   ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "LIVE_UPDATES",
-        "class_name": "LiveUpdates"
-      }
-    ],
-    "migrations": [
-      {
-        "tag": "v1",
-        "new_classes": ["LiveUpdates"]
-      }
-    ]
-  },
   "vars": {
     "NODE_ENV": "production"
   },

@@ -2,7 +2,7 @@ import { createR2Storage, createLocalStorage, StorageProvider } from "./storage-
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { FILE_LIMITS } from "./constants";
 import { ApiError, getAppUrl } from "./security";
-import { getCloudflareEnv } from "./cloudflare-env";
+import { getCloudflareEnv, hasCloudflareEnv } from "./cloudflare-env";
 
 type ImageInfo = { mime: "image/jpeg" | "image/png" | "image/webp"; ext: "jpg" | "png" | "webp" };
 
@@ -10,14 +10,10 @@ const globalForStorage = globalThis as unknown as {
   __storageProvider?: StorageProvider;
 };
 
-function isCloudflareEnv(): boolean {
-  return typeof globalThis.caches !== "undefined" && "D1Database" in globalThis;
-}
-
 function getStorageProvider(): StorageProvider {
   if (globalForStorage.__storageProvider) return globalForStorage.__storageProvider;
 
-  if (isCloudflareEnv()) {
+  if (hasCloudflareEnv()) {
     const env = getCloudflareEnv();
     globalForStorage.__storageProvider = createR2Storage(env.STORAGE);
   } else {
